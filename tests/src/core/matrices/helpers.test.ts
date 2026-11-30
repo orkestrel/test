@@ -1,0 +1,397 @@
+import type { LogicalDefinition } from '@orkestrel/reason'
+import type { Matrix } from '@src/core'
+import { createLogicalReasoner, createReason, isLogicalDefinition } from '@orkestrel/reason'
+import {
+	buildMatrixDefinition,
+	collectMatrixOwed,
+	collectMatrixSamples,
+	collectMatrixValues,
+	describeMatrixFinding,
+	filterMatrixDistinct,
+	findMatrixWitness,
+	matchesMatrixValue,
+	parseMatrix,
+	readMatrixCheck,
+	readMatrixRow,
+	renderMatrixFindings,
+	renderMatrixOwed,
+	requireValue,
+	resolveMatrix,
+	scanMatrix,
+	scanMatrixCases,
+	scanMatrixIdle,
+	scanMatrixReason,
+	scanMatrixSilent,
+	scanMatrixSpoken,
+	scanMatrixTransitions,
+	scanMatrixUnlisted,
+	traceMatrix,
+} from '@src/core'
+import { describe, expect, it } from 'vitest'
+
+const DOORS_MATRIX = [
+	'# Doors',
+	'',
+	'Whether an action is kept or blocked across entry doors.',
+	'',
+	'## Reading',
+	'',
+	'- Each row checks conditions and concludes `kept`.',
+	'',
+	'## Axes',
+	'',
+	'| column | part      | from                |',
+	'| ------ | --------- | ------------------- |',
+	'| door   | condition | Application doors   |',
+	'| score  | condition | Applicant score     |',
+	'| kept   | outcome   | `yes` or `no`       |',
+	'',
+	'## Rules',
+	'',
+	'| id      | door        | score          | kept | why                         | state      | today |',
+	'| ------- | ----------- | -------------- | ---- | --------------------------- | ---------- | ----- |',
+	'| doors-1 | form \\| act | 10..100        | yes  | Form and act need score 10 to 100. | holds      |       |',
+	'| doors-2 | form        | outside 5..100 | no   | Outside 5..100 is blocked.         | owed score | yes   |',
+	'| doors-3 | assistant   |                | no   | Assistant never writes.     | holds      |       |',
+	'| doors-4 | undo        |                | yes  | Undo is retired here.       | out        |       |',
+].join('\n')
+
+const CONFLICT_MATRIX = [
+	'# Doors',
+	'',
+	'Conflict check.',
+	'',
+	'## Reading',
+	'',
+	'- Reads `kept`.',
+	'',
+	'## Axes',
+	'',
+	'| column | part      | from         |',
+	'| ------ | --------- | ------------ |',
+	'| door   | condition | Door name    |',
+	'| score  | condition | Numeric band |',
+	'| kept   | outcome   | Decision     |',
+	'',
+	'## Rules',
+	'',
+	'| id      | door        | score | kept | why       | state | today |',
+	'| ------- | ----------- | ----- | ---- | --------- | ----- | ----- |',
+	'| doors-1 | form \\| act | >= 10 | yes  | Allowed.  | holds |       |',
+	'| doors-2 | form        | <= 12 | no   | Overlap.  | holds |       |',
+].join('\n')
+
+describe('matrix evaluation and resolution', () => {
+	const matrix = parseMatrix('doors', DOORS_MATRIX)
+
+	it('evaluates met, unmet, and unread checks consistently with numeric and list bounds', () => {
+		expect(
+			readMatrixCheck(
+				{ field: 'door', comparison: 'any', value: ['form', 'act'] },
+				{ door: 'form' },
+			),
+		).toBe('met')
+		expect(
+			readMatrixCheck(
+				{ field: 'door', comparison: 'none', value: ['form', 'act'] },
+				{ door: 'menu' },
+			),
+		).toBe('met')
+		expect(
+			readMatrixCheck({ field: 'score', comparison: 'outside', value: [5, 100] }, { score: 4 }),
+		).toBe('met')
+		expect(
+			readMatrixCheck({ field: 'score', comparison: 'outside', value: [5, 100] }, { score: 5 }),
+		).toBe('unmet')
+		expect(readMatrixCheck({ field: 'score', comparison: 'from', value: 10 }, {})).toBe('unread')
+		expect(
+			readMatrixCheck({ field: 'score', comparison: 'from', value: 10 }, { score: 'ten' }),
+		).toBe('unread')
+		expect(
+			readMatrixCheck({ field: 'door', comparison: 'equals', value: 'form' }, { door: ' form ' }),
+		).toBe('unread')
+	})
+
+	it('resolves ruled and today outcomes while ignoring rows marked out', () => {
+		expect(readMatrixRow(requireValue(matrix.rows[0]), { door: 'form', score: 10 })).toBe('met')
+		expect(resolveMatrix(matrix, { door: 'form', score: 3 }, 'ruled')).toStrictEqual({ kept: 'no' })
+		expect(resolveMatrix(matrix, { door: 'form', score: 3 }, 'today')).toStrictEqual({
+			kept: 'yes',
+		})
+		expect(resolveMatrix(matrix, { door: 'assistant', score: 50 }, 'ruled')).toStrictEqual({
+			kept: 'no',
+		})
+		expect(resolveMatrix(matrix, { door: 'undo', score: 50 }, 'today')).toStrictEqual({})
+	})
+})
+
+describe('matrix scanners', () => {
+	const matrix = parseMatrix('doors', DOORS_MATRIX)
+	const conflicts = parseMatrix('doors', CONFLICT_MATRIX)
+
+	it('detects static pairwise conflicts with witnesses and missing-row/disagreeing-case faults', () => {
+		expect(scanMatrix(matrix)).toStrictEqual([])
+		const findings = scanMatrix(conflicts)
+		expect(findings.map(describeMatrixFinding)).toStrictEqual([
+			'doors-1: conflict, doors-2 conflicts on kept (yes vs no) at {"door":"form","score":10} (ruled)',
+			'doors-1: conflict, doors-2 conflicts on kept (yes vs no) at {"door":"form","score":10} (today)',
+		])
+		expect(
+			findMatrixWitness(requireValue(conflicts.rows[0]), requireValue(conflicts.rows[1])),
+		).toStrictEqual({ door: 'form', score: 10 })
+
+		const fractional = parseMatrix(
+			'band',
+			[
+				'# Band',
+				'',
+				'Fractional numeric witness check.',
+				'',
+				'## Reading',
+				'',
+				'- Checks score.',
+				'',
+				'## Axes',
+				'',
+				'| column | part      | from  |',
+				'| ------ | --------- | ----- |',
+				'| score  | condition | Score |',
+				'| kept   | outcome   | Kept  |',
+				'',
+				'## Rows',
+				'',
+				'| id     | score | kept | why | state | today |',
+				'| ------ | ----- | ---- | --- | ----- | ----- |',
+				'| band-1 | > 0   | yes  | A.  | holds |       |',
+				'| band-2 | < 1   | no   | B.  | holds |       |',
+			].join('\n'),
+		)
+		expect(
+			findMatrixWitness(requireValue(fractional.rows[0]), requireValue(fractional.rows[1])),
+		).toStrictEqual({ score: 0.5 })
+		expect(
+			matchesMatrixValue({ field: 'door', comparison: 'none', value: ['form', 'act'] }, 5),
+		).toBe(false)
+		expect(
+			collectMatrixSamples([{ field: 'door', comparison: 'equals', value: '__matrix_other__' }]),
+		).toContain('__matrix_other_alt__')
+
+		const passingCases = [
+			{ label: 'high-form', subject: { door: 'form', score: 12 }, observed: { kept: 'yes' } },
+			{ label: 'low-form', subject: { door: 'form', score: 3 }, observed: { kept: 'yes' } },
+			{ label: 'assistant', subject: { door: 'assistant', score: 12 }, observed: { kept: 'no' } },
+		]
+		expect(scanMatrixCases(matrix, passingCases, 'today')).toStrictEqual([])
+		expect(scanMatrixCases(matrix, passingCases, 'ruled').map(({ id }) => id)).toStrictEqual([
+			'doors-2',
+		])
+		expect(
+			scanMatrixCases(
+				matrix,
+				[{ label: 'uncovered', subject: { door: 'menu', score: 12 }, observed: { kept: 'yes' } }],
+				'today',
+			).map(({ rule }) => rule),
+		).toStrictEqual(['outcome'])
+		expect(
+			scanMatrixCases(
+				matrix,
+				[{ label: 'partial', subject: { door: 'form' }, observed: { kept: 'yes' } }],
+				'today',
+			),
+		).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					id: 'doors-1',
+					rule: 'condition',
+					detail: 'partial: unread field score',
+				}),
+			]),
+		)
+	})
+
+	it('flags silent subjects, idle active rows, unlisted values, and ungrounded prose', () => {
+		const subjects = [
+			{ door: 'form', score: 10 },
+			{ door: 'form', score: 2 },
+			{ door: 'assistant', score: 50 },
+		]
+		expect(scanMatrixSilent(matrix, subjects, 'kept', 'today')).toStrictEqual([])
+		expect(scanMatrixSilent(matrix, [{ door: 'menu', score: 50 }], 'kept', 'today')).toHaveLength(1)
+
+		expect(scanMatrixIdle(matrix, subjects, 'today')).toStrictEqual([])
+		expect(
+			scanMatrixIdle(matrix, [{ door: 'assistant', score: 50 }], 'today').map(({ id }) => id),
+		).toStrictEqual(['doors-1', 'doors-2'])
+
+		expect(collectMatrixValues(matrix, 'door')).toStrictEqual(['form', 'act', 'assistant', 'undo'])
+		expect(scanMatrixUnlisted(matrix, 'door', ['form', 'act', 'assistant'])).toStrictEqual([])
+		expect(scanMatrixUnlisted(matrix, 'door', ['form', 'batch']).map(({ id }) => id)).toStrictEqual(
+			['batch'],
+		)
+
+		expect(scanMatrixSpoken(matrix, [[/\bscore\b/iu, ['score']]])).toStrictEqual([])
+		expect(
+			scanMatrixSpoken(matrix, [[/\bassistant\b/iu, ['role']]]).map(({ id }) => id),
+		).toStrictEqual(['doors-3'])
+	})
+
+	it('groups owed rows, deduplicates cases, and verifies live @orkestrel/reason parity', () => {
+		const owed = collectMatrixOwed([matrix])
+		expect(owed).toStrictEqual([{ unit: 'score', ids: ['doors-2'] }])
+		expect(renderMatrixOwed(owed)).toBe('owed score: 1 rows, doors-2')
+
+		expect(
+			filterMatrixDistinct([
+				{ label: 'a', subject: { door: 'form', score: 10 }, observed: { kept: 'yes' } },
+				{ label: 'b', subject: { score: 10, door: 'form' }, observed: { kept: 'yes' } },
+				{ label: 'c', subject: { door: 'act', score: 10 }, observed: { kept: 'yes' } },
+			]).map(({ label }) => label),
+		).toStrictEqual(['a', 'c'])
+
+		const definition: LogicalDefinition = buildMatrixDefinition(matrix, 'ruled')
+		expect(isLogicalDefinition(definition)).toBe(true)
+
+		const engine = createReason({ reasoners: [createLogicalReasoner()] })
+		expect(engine.validate(definition).valid).toBe(true)
+		expect(
+			scanMatrixReason(
+				matrix,
+				[
+					{ door: 'form', score: 10 },
+					{ door: 'form', score: 4 },
+					{ door: 'form', score: 5 },
+					{ door: 'assistant', score: 10 },
+					{ door: 'menu', score: 10 },
+				],
+				engine,
+				'ruled',
+			),
+		).toStrictEqual([])
+
+		const mismatched: Matrix = {
+			...matrix,
+			rows: [
+				{
+					...requireValue(matrix.rows[0]),
+					checks: [{ field: 'score', comparison: 'between', value: 'invalid' }],
+				},
+			],
+		}
+		expect(scanMatrixReason(mismatched, [{ score: 10 }], engine, 'ruled')).toHaveLength(1)
+	})
+
+	it('traces matching rows, models state transitions, and renders grouped findings', () => {
+		const trace = traceMatrix(matrix, { door: 'form', score: 3 }, 'ruled')
+		expect(trace.matched).toStrictEqual([
+			{
+				id: 'doors-2',
+				section: 'Rules',
+				why: 'Outside 5..100 is blocked.',
+				outcomes: [{ key: 'kept', value: 'no' }],
+			},
+		])
+		expect(trace.outcomes).toStrictEqual({ kept: 'no' })
+		expect(trace.conflicts).toStrictEqual([])
+		expect(traceMatrix(matrix, { door: 'form' }, 'ruled').unread).toStrictEqual([
+			{ id: 'doors-1', fields: ['score'] },
+			{ id: 'doors-2', fields: ['score'] },
+		])
+
+		const fsm = parseMatrix(
+			'job',
+			[
+				'# Job',
+				'',
+				'State transitions for one job lifecycle.',
+				'',
+				'## Reading',
+				'',
+				'- Every `(from, event)` cell concludes `to`.',
+				'',
+				'## Axes',
+				'',
+				'| column | part      | from            |',
+				'| ------ | --------- | --------------- |',
+				'| from   | condition | Current status  |',
+				'| event  | condition | Triggering event|',
+				'| to     | outcome   | Next status     |',
+				'',
+				'## Transitions',
+				'',
+				'| id    | from           | event  | to      | why                        | state | today |',
+				'| ----- | -------------- | ------ | ------- | -------------------------- | ----- | ----- |',
+				'| job-1 | idle           | start  | running | Idle starts work.          | holds |       |',
+				'| job-2 | idle           | cancel | done    | Idle can cancel directly.  | holds |       |',
+				'| job-3 | running        | finish | done    | Running completes cleanly. | holds |       |',
+				'| job-4 | running \\| done | cancel | done   | Cancels running or done.   | holds |       |',
+				'| job-5 | done           | start \\| finish | done | Done absorbs further events. | holds |     |',
+				'| job-6 | running        | start  | running | Start during run is no-op. | holds |       |',
+				'| job-7 | idle           | finish | idle    | Finish when idle is no-op. | holds |       |',
+			].join('\n'),
+		)
+		const model = {
+			states: ['idle', 'running', 'done'],
+			events: ['start', 'finish', 'cancel'],
+			initial: ['idle'],
+			terminal: ['done'],
+		}
+		expect(scanMatrixTransitions(fsm, model)).toStrictEqual([])
+
+		const unreachable = scanMatrixTransitions(fsm, {
+			...model,
+			states: ['idle', 'running', 'done', 'orphan'],
+		})
+		expect(unreachable.some((finding) => finding.id === 'orphan')).toBe(true)
+
+		const brokenFsm = parseMatrix(
+			'job',
+			[
+				'# Job',
+				'',
+				'Faulty transitions.',
+				'',
+				'## Reading',
+				'',
+				'- Every cell concludes `to`.',
+				'',
+				'## Axes',
+				'',
+				'| column | part      | from       |',
+				'| ------ | --------- | ---------- |',
+				'| from   | condition | Current    |',
+				'| event  | condition | Event      |',
+				'| to     | outcome   | Target     |',
+				'',
+				'## Transitions',
+				'',
+				'| id    | from | event | to      | why                  | state | today |',
+				'| ----- | ---- | ----- | ------- | -------------------- | ----- | ----- |',
+				'| job-1 | idle | go    | stuck   | Moves to sink state. | holds |       |',
+				'| job-2 | done | go    | idle    | Terminal exits.      | holds |       |',
+				'| job-3 | idle | halt  | ghost   | Undeclared state.    | holds |       |',
+			].join('\n'),
+		)
+		const faultDetails = scanMatrixTransitions(brokenFsm, {
+			states: ['idle', 'stuck', 'done'],
+			events: ['go', 'halt'],
+			initial: ['idle'],
+			terminal: ['done'],
+		}).map(describeMatrixFinding)
+		expect(faultDetails).toEqual(
+			expect.arrayContaining([
+				expect.stringContaining('missing transition cell'),
+				expect.stringContaining('terminal state transitions to idle'),
+				expect.stringContaining('undeclared target state ghost'),
+				expect.stringContaining('reachable non-terminal state has no outgoing exit'),
+			]),
+		)
+
+		expect(renderMatrixFindings([])).toBe('')
+		expect(
+			renderMatrixFindings([
+				{ id: 'job-1', rule: 'transition', detail: 'sink state' },
+				{ id: 'doors-1', rule: 'conflict', detail: 'overlap' },
+			]),
+		).toBe('[conflict] (1)\n- doors-1: overlap\n\n[transition] (1)\n- job-1: sink state')
+	})
+})

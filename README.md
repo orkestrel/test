@@ -110,34 +110,38 @@ const sources = readInventory(root, ['src/core', 'src/server'], { extensions: ['
 
 Object.keys(sources)
 // ['src/core/Production.ts', 'src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts', 'src/core/index.ts',
-//  'src/core/types.ts', 'src/core/validators.ts', 'src/server/Loopback.ts', 'src/server/constants.ts',
-//  'src/server/factories.ts', 'src/server/helpers.ts', 'src/server/index.ts', 'src/server/plugins.ts',
-//  'src/server/reporters/ProgressReporter.ts',
+//  'src/core/matrices/constants.ts', 'src/core/matrices/helpers.ts', 'src/core/matrices/index.ts', 'src/core/matrices/parsers.ts',
+//  'src/core/matrices/types.ts', 'src/core/types.ts', 'src/core/validators.ts', 'src/server/Loopback.ts', 'src/server/constants.ts',
+//  'src/server/factories.ts', 'src/server/helpers.ts', 'src/server/index.ts', 'src/server/matrices/helpers.ts',
+//  'src/server/matrices/index.ts', 'src/server/plugins.ts', 'src/server/reporters/ProgressReporter.ts',
 //  'src/server/types.ts', 'src/server/validators.ts']
 
 // The keys are paths; the values are the file contents.
 sources['src/core/index.ts']
 // "export * from './types.js'\nexport * from './constants.js'\nexport * from './validators.js'\n
-//  export * from './helpers.js'\nexport * from './factories.js'\n"
+//  export * from './helpers.js'\nexport * from './factories.js'\nexport * from './matrices/index.js'\n"
 
 // A target is a file or a directory. A named file is read whatever the extension filter says.
 Object.keys(readInventory(root, ['package.json', 'src/core'], { extensions: ['.ts'] }))
 // ['package.json', 'src/core/Production.ts', 'src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts',
-//  'src/core/index.ts', 'src/core/types.ts', 'src/core/validators.ts']
+//  'src/core/index.ts', 'src/core/matrices/constants.ts', 'src/core/matrices/helpers.ts', 'src/core/matrices/index.ts',
+//  'src/core/matrices/parsers.ts', 'src/core/matrices/types.ts', 'src/core/types.ts', 'src/core/validators.ts']
 
 // An `exclude` entry matches whole key segments. A file key drops that file.
 Object.keys(
 	readInventory(root, ['src/core'], { extensions: ['.ts'], exclude: ['src/core/index.ts'] }),
 )
-// ['src/core/Production.ts', 'src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts', 'src/core/types.ts',
-//  'src/core/validators.ts']
+// ['src/core/Production.ts', 'src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts',
+//  'src/core/matrices/constants.ts', 'src/core/matrices/helpers.ts', 'src/core/matrices/index.ts', 'src/core/matrices/parsers.ts',
+//  'src/core/matrices/types.ts', 'src/core/types.ts', 'src/core/validators.ts']
 
 // A directory key prunes its whole subtree.
 Object.keys(
 	readInventory(root, ['src'], { extensions: ['.ts'], exclude: ['src/server', 'src/browser'] }),
 )
-// ['src/core/Production.ts', 'src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts',
-//  'src/core/helpers.ts', 'src/core/index.ts', 'src/core/types.ts', 'src/core/validators.ts']
+// ['src/core/Production.ts', 'src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts',
+//  'src/core/index.ts', 'src/core/matrices/constants.ts', 'src/core/matrices/helpers.ts', 'src/core/matrices/index.ts',
+//  'src/core/matrices/parsers.ts', 'src/core/matrices/types.ts', 'src/core/types.ts', 'src/core/validators.ts']
 ```
 
 Keys are root-relative and `/`-separated whatever the host separator is. The suite gates that proof

@@ -58,6 +58,8 @@ await new GuideCommand({
 		buildRefusal,
 		captureError,
 		collect,
+		collectMatrixOwed,
+		collectMatrixValues,
 		collectStream,
 		createHostileValues,
 		createRecorder,
@@ -65,15 +67,29 @@ await new GuideCommand({
 		createResourceFactory,
 		createSignal,
 		createTeardown,
+		findMatrixWitness,
 		flattenHeaders,
 		invokeUnchecked,
+		parseMatrix,
 		readProperty,
+		renderMatrixFindings,
+		renderMatrixOwed,
 		requireValue,
+		resolveMatrix,
 		resolveRoot,
 		retryUntil,
 		roundTripJSON,
+		scanMatrix,
+		scanMatrixCases,
+		scanMatrixIdle,
+		scanMatrixReason,
+		scanMatrixSilent,
+		scanMatrixSpoken,
+		scanMatrixTransitions,
+		scanMatrixUnlisted,
 		STATECHART_ATTRIBUTES,
 		STATECHART_STATUSES,
+		traceMatrix,
 		waitForAbort,
 		waitForCondition,
 		waitForEvent,
@@ -84,7 +100,10 @@ await new GuideCommand({
 		createLoopback,
 		createScratch,
 		destroyScratch,
+		listMatrices,
 		readInventory,
+		readMatrices,
+		readMatrix,
 		requestUpgrade,
 		resolveContained,
 		supportsDirectoryLinks,
@@ -630,6 +649,118 @@ await new GuideCommand({
 			)
 		})
 
+		// guides/test.md → Patterns → "Read decision matrices".
+		it('parses, validates, resolves, and audits a worked matrix fixture against an external engine', () => {
+			const scratch = createScratch({
+				files: {
+					'lamps.md': [
+						'# Lamps',
+						'',
+						'Whether a lamp is lit.',
+						'',
+						'## Reading',
+						'',
+						'- Each row concludes `lit`.',
+						'',
+						'## Axes',
+						'',
+						'| column | part      | from       |',
+						'| ------ | --------- | ---------- |',
+						'| switch | condition | Switch     |',
+						'| power  | condition | Watts      |',
+						'| lit    | outcome   | `yes`/`no` |',
+						'',
+						'## Rows',
+						'',
+						'| id      | switch | power | lit | why            | state     | today |',
+						'| ------- | ------ | ----- | --- | -------------- | --------- | ----- |',
+						'| lamps-1 | on     | 5..50 | yes | Enough power.  | holds     |       |',
+						'| lamps-2 | off    |       | no  | Switch is off. | owed bulb | yes   |',
+					].join('\n'),
+				},
+			})
+			try {
+				const scopes = listMatrices(scratch.path)
+				const all = readMatrices(scratch.path)
+				const matrix = readMatrix(scratch.path, requireValue(scopes[0]))
+				const parsed = parseMatrix('lamps', requireValue(scratch.read('lamps.md')))
+				const subject = { switch: 'on', power: 10 }
+
+				expect(scopes).toStrictEqual(['lamps'])
+				expect(resolveMatrix(matrix, subject, 'today')).toStrictEqual({ lit: 'yes' })
+				expect(traceMatrix(matrix, subject, 'today').outcomes).toStrictEqual({ lit: 'yes' })
+				expect(renderMatrixFindings(scanMatrix(parsed))).toBe('')
+				expect(scanMatrix(parsed)).toStrictEqual([])
+				const transitions = parseMatrix(
+					'gate',
+					[
+						'# Gate',
+						'',
+						'Gate open and close transitions.',
+						'',
+						'## Reading',
+						'',
+						'- Each cell concludes `to`.',
+						'',
+						'## Axes',
+						'',
+						'| column | part      | from       |',
+						'| ------ | --------- | ---------- |',
+						'| from   | condition | Prior      |',
+						'| event  | condition | Action     |',
+						'| to     | outcome   | Next state |',
+						'',
+						'## Transitions',
+						'',
+						'| id     | from          | event | to     | why           | state | today |',
+						'| ------ | ------------- | ----- | ------ | ------------- | ----- | ----- |',
+						'| gate-1 | closed \\| open | open  | open   | Opens gate.   | holds |       |',
+						'| gate-2 | closed \\| open | close | closed | Closes gate.  | holds |       |',
+					].join('\n'),
+				)
+				expect(
+					scanMatrixTransitions(transitions, {
+						states: ['closed', 'open'],
+						events: ['open', 'close'],
+						initial: ['closed'],
+					}),
+				).toStrictEqual([])
+				expect(
+					findMatrixWitness(requireValue(matrix.rows[0]), requireValue(matrix.rows[1])),
+				).toBeUndefined()
+				expect(
+					scanMatrixCases(matrix, [{ subject, observed: { lit: 'yes' } }], 'today'),
+				).toStrictEqual([])
+				expect(scanMatrixSilent(matrix, [subject], 'lit', 'today')).toStrictEqual([])
+				expect(
+					scanMatrixIdle(matrix, [subject, { switch: 'off', power: 0 }], 'today'),
+				).toStrictEqual([])
+				expect(collectMatrixValues(matrix, 'switch')).toStrictEqual(['on', 'off'])
+				expect(scanMatrixUnlisted(matrix, 'switch', ['on', 'off'])).toStrictEqual([])
+				expect(scanMatrixSpoken(matrix, [[/\bswitch\b/iu, ['switch']]])).toStrictEqual([])
+				expect(renderMatrixOwed(collectMatrixOwed(all))).toBe('owed bulb: 1 rows, lamps-2')
+				expect(
+					scanMatrixReason(
+						matrix,
+						[subject],
+						{
+							validate: () => ({ valid: true, errors: [] }),
+							reason: () => ({
+								reasoning: 'logical',
+								rules: [
+									{ id: 'lamps-1', state: 'met' },
+									{ id: 'lamps-2', state: 'unmet' },
+								],
+							}),
+						},
+						'today',
+					),
+				).toStrictEqual([])
+			} finally {
+				scratch.destroy()
+			}
+		})
+
 		// guides/test.md → Patterns → "Read a source inventory". The root is this workspace, as the
 		// fence's own comment says it is, so the keys are this package's real files.
 		it('keys a walk workspace-relative, takes a named file whatever the filter says, and excludes below a directory', () => {
@@ -644,6 +775,11 @@ await new GuideCommand({
 				'src/core/factories.ts',
 				'src/core/helpers.ts',
 				'src/core/index.ts',
+				'src/core/matrices/constants.ts',
+				'src/core/matrices/helpers.ts',
+				'src/core/matrices/index.ts',
+				'src/core/matrices/parsers.ts',
+				'src/core/matrices/types.ts',
 				'src/core/types.ts',
 				'src/core/validators.ts',
 			])
@@ -660,6 +796,11 @@ await new GuideCommand({
 				'src/core/factories.ts',
 				'src/core/helpers.ts',
 				'src/core/index.ts',
+				'src/core/matrices/constants.ts',
+				'src/core/matrices/helpers.ts',
+				'src/core/matrices/index.ts',
+				'src/core/matrices/parsers.ts',
+				'src/core/matrices/types.ts',
 				'src/core/types.ts',
 				'src/core/validators.ts',
 			])
@@ -677,6 +818,11 @@ await new GuideCommand({
 				'src/core/constants.ts',
 				'src/core/factories.ts',
 				'src/core/helpers.ts',
+				'src/core/matrices/constants.ts',
+				'src/core/matrices/helpers.ts',
+				'src/core/matrices/index.ts',
+				'src/core/matrices/parsers.ts',
+				'src/core/matrices/types.ts',
 				'src/core/types.ts',
 				'src/core/validators.ts',
 			])
@@ -695,6 +841,11 @@ await new GuideCommand({
 				'src/core/factories.ts',
 				'src/core/helpers.ts',
 				'src/core/index.ts',
+				'src/core/matrices/constants.ts',
+				'src/core/matrices/helpers.ts',
+				'src/core/matrices/index.ts',
+				'src/core/matrices/parsers.ts',
+				'src/core/matrices/types.ts',
 				'src/core/types.ts',
 				'src/core/validators.ts',
 			])

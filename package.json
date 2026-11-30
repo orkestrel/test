@@ -84,13 +84,15 @@
 		"test:setup:browser": "vitest run --config vite.config.ts --no-cache --reporter=dot --project setup:browser"
 	},
 	"dependencies": {
-		"@orkestrel/contract": "^0.0.27"
+		"@orkestrel/contract": "^0.0.27",
+		"@orkestrel/markdown": "^0.0.24"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.1",
 		"@orkestrel/browser": "^0.0.36",
 		"@orkestrel/guide": "^0.0.34",
 		"@orkestrel/probe": "^0.0.33",
+		"@orkestrel/reason": "^0.0.22",
 		"@orkestrel/scaffold": "^0.0.145",
 		"@types/node": "^26.6.6",
 		"@vitest/browser-playwright": "^5.1.1",

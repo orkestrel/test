@@ -19,7 +19,12 @@ const browserOptions = resolveBrowser(resolvePinnedBrowser(), process.platform, 
 const screenshots = resolveWorkspacePath('tmp/captures/screenshots')
 
 const optimizeDeps = {
-	include: ['@orkestrel/test', '@orkestrel/test/browser', '@orkestrel/contract'],
+	include: [
+		'@orkestrel/test',
+		'@orkestrel/test/browser',
+		'@orkestrel/contract',
+		'@orkestrel/markdown',
+	],
 }
 
 export function resolveWorkspacePath(relativePath: string): string {
