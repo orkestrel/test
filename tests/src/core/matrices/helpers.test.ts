@@ -2,11 +2,14 @@ import type { LogicalDefinition } from '@orkestrel/reason'
 import type { Matrix } from '@src/core'
 import { createLogicalReasoner, createReason, isLogicalDefinition } from '@orkestrel/reason'
 import {
+	appendMatrixConflict,
 	buildMatrixDefinition,
+	buildMatrixSubjects,
 	collectMatrixOwed,
 	collectMatrixSamples,
 	collectMatrixValues,
 	describeMatrixFinding,
+	dropMatrixRow,
 	filterMatrixDistinct,
 	findMatrixWitness,
 	matchesMatrixValue,
@@ -15,6 +18,9 @@ import {
 	readMatrixRow,
 	renderMatrixFindings,
 	renderMatrixOwed,
+	replaceMatrixOutcome,
+	replaceMatrixRow,
+	replaceMatrixWhy,
 	requireValue,
 	resolveMatrix,
 	scanMatrix,
@@ -393,5 +399,135 @@ describe('matrix scanners', () => {
 				{ id: 'doors-1', rule: 'conflict', detail: 'overlap' },
 			]),
 		).toBe('[conflict] (1)\n- doors-1: overlap\n\n[transition] (1)\n- job-1: sink state')
+	})
+
+	it('drops a named row cleanly and throws when the identifier is absent', () => {
+		const original = matrix.rows.length
+		const pruned = dropMatrixRow(matrix, 'doors-2')
+
+		expect(matrix.rows).toHaveLength(original)
+		expect(pruned.rows.map((row) => row.id)).toStrictEqual(['doors-1', 'doors-3', 'doors-4'])
+		expect(() => dropMatrixRow(matrix, 'doors-404')).toThrow('Missing matrix row: doors-404')
+	})
+
+	it('replaces one named row with a transform without mutating other rows', () => {
+		const updated = replaceMatrixRow(matrix, 'doors-1', (row) => ({
+			...row,
+			state: 'out',
+		}))
+
+		expect(requireValue(matrix.rows[0]).state).toBe('holds')
+		expect(requireValue(updated.rows[0]).state).toBe('out')
+		expect(requireValue(updated.rows[1])).toStrictEqual(requireValue(matrix.rows[1]))
+		expect(() => replaceMatrixRow(matrix, 'doors-404', (row) => row)).toThrow(
+			'Missing matrix row: doors-404',
+		)
+	})
+
+	it('replaces existing outcomes, appends new outcome keys, and catches planted targets', () => {
+		const updatedExisting = replaceMatrixOutcome(matrix, 'doors-1', 'kept', 'no')
+		expect(requireValue(updatedExisting.rows[0]).outcomes).toStrictEqual([
+			{ key: 'kept', value: 'no' },
+		])
+		expect(requireValue(matrix.rows[0]).outcomes).toStrictEqual([{ key: 'kept', value: 'yes' }])
+
+		const appendedNew = replaceMatrixOutcome(matrix, 'doors-1', 'tier', 'blocked')
+		expect(requireValue(appendedNew.rows[0]).outcomes).toStrictEqual([
+			{ key: 'kept', value: 'yes' },
+			{ key: 'tier', value: 'blocked' },
+		])
+
+		const fsm = parseMatrix(
+			'job',
+			[
+				'# Job',
+				'',
+				'Transitions.',
+				'',
+				'## Reading',
+				'',
+				'- Each cell concludes `to`.',
+				'',
+				'## Axes',
+				'',
+				'| column | part      | from    |',
+				'| ------ | --------- | ------- |',
+				'| from   | condition | Prior   |',
+				'| event  | condition | Action  |',
+				'| to     | outcome   | Next    |',
+				'',
+				'## Transitions',
+				'',
+				'| id    | from | event | to   | why          | state | today |',
+				'| ----- | ---- | ----- | ---- | ------------ | ----- | ----- |',
+				'| job-1 | idle | start | done | Starts job.  | holds |       |',
+				'| job-2 | done | start | done | Absorbs.     | holds |       |',
+			].join('\n'),
+		)
+		const badTarget = replaceMatrixOutcome(fsm, 'job-2', 'to', 'idle')
+		expect(
+			scanMatrixTransitions(badTarget, {
+				states: ['idle', 'done'],
+				events: ['start'],
+				initial: ['idle'],
+				terminal: ['done'],
+			}).some((finding) => finding.detail.includes('terminal state transitions to idle')),
+		).toBe(true)
+
+		expect(() => replaceMatrixOutcome(matrix, 'doors-404', 'kept', 'no')).toThrow(
+			'Missing matrix row: doors-404',
+		)
+	})
+
+	it('replaces a row rationale and exposes ungrounded prose through scanMatrixSpoken', () => {
+		const reworded = replaceMatrixWhy(matrix, 'doors-3', 'Score below threshold.')
+
+		expect(requireValue(matrix.rows[2]).why).toBe('Assistant never writes.')
+		expect(requireValue(reworded.rows[2]).why).toBe('Score below threshold.')
+		expect(scanMatrixSpoken(reworded, [[/\bscore\b/iu, ['score']]])).toStrictEqual([
+			{ id: 'doors-3', rule: 'condition', detail: 'speaks of Score with no score check' },
+		])
+		expect(() => replaceMatrixWhy(matrix, 'doors-404', 'Updated.')).toThrow(
+			'Missing matrix row: doors-404',
+		)
+	})
+
+	it('appends conflicting rows with default or explicit ids and flags conflicts', () => {
+		const defaultConflict = appendMatrixConflict(matrix, 'doors-1', 'kept', 'no')
+		expect(defaultConflict.rows).toHaveLength(matrix.rows.length + 1)
+		expect(requireValue(defaultConflict.rows.at(-1)).id).toBe('doors-999')
+		expect(
+			scanMatrix(defaultConflict).some(
+				(finding) => finding.id === 'doors-1' && finding.rule === 'conflict',
+			),
+		).toBe(true)
+
+		const customConflict = appendMatrixConflict(matrix, 'doors-1', 'note', 'override', 'doors-91')
+		expect(requireValue(customConflict.rows.at(-1)).id).toBe('doors-91')
+		expect(requireValue(customConflict.rows.at(-1)).outcomes).toStrictEqual([
+			{ key: 'kept', value: 'yes' },
+			{ key: 'note', value: 'override' },
+		])
+
+		expect(() => appendMatrixConflict(matrix, 'doors-404', 'kept', 'no')).toThrow(
+			'Missing matrix row: doors-404',
+		)
+	})
+
+	it('builds ordered Cartesian subject combinations and handles empty boundaries', () => {
+		expect(
+			buildMatrixSubjects({
+				door: ['form', 'act'],
+				active: [true, false],
+			}),
+		).toStrictEqual([
+			{ door: 'form', active: true },
+			{ door: 'form', active: false },
+			{ door: 'act', active: true },
+			{ door: 'act', active: false },
+		])
+		expect(buildMatrixSubjects({ only: ['single'] })).toStrictEqual([{ only: 'single' }])
+		expect(buildMatrixSubjects({})).toStrictEqual([{}])
+		expect(buildMatrixSubjects({ door: ['form'], empty: [] })).toStrictEqual([])
 	})
 })

@@ -55,7 +55,9 @@ await new GuideCommand({
 }).execute(async ({ files, report, rows }) => {
 	const { computeSymbolKey, findMissing, findMissingSymbols } = await import('@orkestrel/guide')
 	const {
+		appendMatrixConflict,
 		buildRefusal,
+		buildMatrixSubjects,
 		captureError,
 		collect,
 		collectMatrixOwed,
@@ -67,6 +69,7 @@ await new GuideCommand({
 		createResourceFactory,
 		createSignal,
 		createTeardown,
+		dropMatrixRow,
 		findMatrixWitness,
 		flattenHeaders,
 		invokeUnchecked,
@@ -74,6 +77,9 @@ await new GuideCommand({
 		readProperty,
 		renderMatrixFindings,
 		renderMatrixOwed,
+		replaceMatrixOutcome,
+		replaceMatrixRow,
+		replaceMatrixWhy,
 		requireValue,
 		resolveMatrix,
 		resolveRoot,
@@ -756,6 +762,23 @@ await new GuideCommand({
 						'today',
 					),
 				).toStrictEqual([])
+				expect(buildMatrixSubjects({ switch: ['on', 'off'] })).toStrictEqual([
+					{ switch: 'on' },
+					{ switch: 'off' },
+				])
+				expect(dropMatrixRow(matrix, 'lamps-2').rows).toHaveLength(1)
+				expect(
+					requireValue(
+						replaceMatrixRow(matrix, 'lamps-2', (row) => ({ ...row, state: 'holds' })).rows[1],
+					).state,
+				).toBe('holds')
+				expect(
+					requireValue(replaceMatrixOutcome(matrix, 'lamps-1', 'lit', 'no').rows[0]).outcomes,
+				).toStrictEqual([{ key: 'lit', value: 'no' }])
+				expect(requireValue(replaceMatrixWhy(matrix, 'lamps-1', 'Dark room.').rows[0]).why).toBe(
+					'Dark room.',
+				)
+				expect(scanMatrix(appendMatrixConflict(matrix, 'lamps-1', 'lit', 'no'))).toHaveLength(2)
 			} finally {
 				scratch.destroy()
 			}

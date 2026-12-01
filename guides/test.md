@@ -286,6 +286,12 @@ instead of propagating.
 | `renderMatrixFindings`   | function | `(findings: readonly MatrixFinding[]) => string`                                                                                                                                                                                            | Formats matrix findings grouped by rule category for concise failure messages and audit output.                                                                                                 |
 | `buildMatrixDefinition`  | function | `(matrix: Matrix, time?: MatrixTime) => MatrixDefinition`                                                                                                                                                                                   | Projects a `Matrix` into a pure structural `MatrixDefinition` assignable to logical reasoning engines without importing a reasoning package.                                                    |
 | `scanMatrixReason`       | function | `(matrix: Matrix, subjects: readonly MatrixSubject[], engine: MatrixReasonEngine, time?: MatrixTime) => readonly MatrixFinding[]`                                                                                                           | Verifies agreement between this module's evaluator and an external `MatrixReasonEngine` across representative subjects.                                                                         |
+| `dropMatrixRow`          | function | `(matrix: Matrix, id: string) => Matrix`                                                                                                                                                                                                    | Clones a matrix with the named row removed.                                                                                                                                                     |
+| `replaceMatrixRow`       | function | `(matrix: Matrix, id: string, transform: (row: MatrixRow) => MatrixRow) => Matrix`                                                                                                                                                          | Clones a matrix with the named row replaced by `transform`.                                                                                                                                     |
+| `replaceMatrixOutcome`   | function | `(matrix: Matrix, id: string, key: string, value: MatrixValue) => Matrix`                                                                                                                                                                   | Clones a matrix with one row's concluded value for `key` set to `value`.                                                                                                                        |
+| `replaceMatrixWhy`       | function | `(matrix: Matrix, id: string, why: string) => Matrix`                                                                                                                                                                                       | Clones a matrix with one row's `why` rationale replaced.                                                                                                                                        |
+| `appendMatrixConflict`   | function | `(matrix: Matrix, id: string, key: string, value: MatrixValue, duplicate?: string) => Matrix`                                                                                                                                               | Clones a matrix with an appended conflicting duplicate of row `id`.                                                                                                                             |
+| `buildMatrixSubjects`    | function | `(axes: Readonly<Record<string, readonly MatrixValue[]>>) => readonly MatrixSubject[]`                                                                                                                                                      | Builds the Cartesian product of named matrix condition axes as flat subjects.                                                                                                                   |
 
 `dropRegistration` is the mechanic `createSignal`'s one-shot and scope-abort paths share, exported
 because both of them call it rather than because a consumer was expected to. Reaching it takes a
@@ -3159,14 +3165,17 @@ Parse, validate, resolve, and audit Markdown decision tables against real observ
 ```ts
 import type { MatrixReasonEngine } from '@orkestrel/test'
 import {
+	appendMatrixConflict,
 	buildMatrixDefinition,
 	buildMatrixFinding,
 	buildMatrixRow,
+	buildMatrixSubjects,
 	collectMatrixOutcomes,
 	collectMatrixOwed,
 	collectMatrixSamples,
 	collectMatrixValues,
 	describeMatrixFinding,
+	dropMatrixRow,
 	filterMatrixDistinct,
 	findMatrixWitness,
 	matchesMatrixBoth,
@@ -3180,6 +3189,9 @@ import {
 	readMatrixRow,
 	renderMatrixFindings,
 	renderMatrixOwed,
+	replaceMatrixOutcome,
+	replaceMatrixRow,
+	replaceMatrixWhy,
 	resolveMatrix,
 	scanMatrix,
 	scanMatrixCases,
@@ -3312,6 +3324,12 @@ try {
 	engine.validate(definition)
 	engine.reason(subject, definition)
 	scanMatrixReason(matrix, [subject], engine, 'today') // []
+	buildMatrixSubjects({ switch: ['on', 'off'] }) // [{ switch: 'on' }, { switch: 'off' }]
+	dropMatrixRow(matrix, 'lamps-2').rows.length // 1
+	replaceMatrixRow(matrix, 'lamps-2', (row) => ({ ...row, state: 'holds' }))
+	replaceMatrixOutcome(matrix, 'lamps-1', 'lit', 'no')
+	replaceMatrixWhy(matrix, 'lamps-1', 'Dark room.')
+	scanMatrix(appendMatrixConflict(matrix, 'lamps-1', 'lit', 'no')).length // 2
 } finally {
 	scratch.destroy()
 }
