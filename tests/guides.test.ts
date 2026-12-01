@@ -70,6 +70,7 @@ await new GuideCommand({
 		createSignal,
 		createTeardown,
 		dropMatrixRow,
+		filterMatrixRows,
 		findMatrixWitness,
 		flattenHeaders,
 		invokeUnchecked,
@@ -779,6 +780,7 @@ await new GuideCommand({
 					'Dark room.',
 				)
 				expect(scanMatrix(appendMatrixConflict(matrix, 'lamps-1', 'lit', 'no'))).toHaveLength(2)
+				expect(filterMatrixRows(matrix, (row) => row.state === 'holds').rows).toHaveLength(1)
 			} finally {
 				scratch.destroy()
 			}

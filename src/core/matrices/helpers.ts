@@ -1137,3 +1137,17 @@ export function buildMatrixSubjects(
 		[{}],
 	)
 }
+
+/**
+ * Clones a matrix keeping only rows that satisfy `predicate`.
+ *
+ * @param matrix - The source matrix.
+ * @param predicate - The predicate selecting kept rows.
+ * @returns A shallow clone of `matrix` containing only matching rows in order.
+ */
+export function filterMatrixRows(matrix: Matrix, predicate: (row: MatrixRow) => boolean): Matrix {
+	return {
+		...matrix,
+		rows: matrix.rows.filter(predicate),
+	}
+}

@@ -11,6 +11,7 @@ import {
 	describeMatrixFinding,
 	dropMatrixRow,
 	filterMatrixDistinct,
+	filterMatrixRows,
 	findMatrixWitness,
 	matchesMatrixValue,
 	parseMatrix,
@@ -529,5 +530,13 @@ describe('matrix scanners', () => {
 		expect(buildMatrixSubjects({ only: ['single'] })).toStrictEqual([{ only: 'single' }])
 		expect(buildMatrixSubjects({})).toStrictEqual([{}])
 		expect(buildMatrixSubjects({ door: ['form'], empty: [] })).toStrictEqual([])
+	})
+
+	it('filters matrix rows without mutating the source matrix', () => {
+		const kept = filterMatrixRows(matrix, (row) => row.state === 'holds')
+
+		expect(matrix.rows).toHaveLength(4)
+		expect(kept.rows.map((row) => row.id)).toStrictEqual(['doors-1', 'doors-3'])
+		expect(filterMatrixRows(matrix, () => false).rows).toStrictEqual([])
 	})
 })

@@ -292,6 +292,7 @@ instead of propagating.
 | `replaceMatrixWhy`       | function | `(matrix: Matrix, id: string, why: string) => Matrix`                                                                                                                                                                                       | Clones a matrix with one row's `why` rationale replaced.                                                                                                                                        |
 | `appendMatrixConflict`   | function | `(matrix: Matrix, id: string, key: string, value: MatrixValue, duplicate?: string) => Matrix`                                                                                                                                               | Clones a matrix with an appended conflicting duplicate of row `id`.                                                                                                                             |
 | `buildMatrixSubjects`    | function | `(axes: Readonly<Record<string, readonly MatrixValue[]>>) => readonly MatrixSubject[]`                                                                                                                                                      | Builds the Cartesian product of named matrix condition axes as flat subjects.                                                                                                                   |
+| `filterMatrixRows`       | function | `(matrix: Matrix, predicate: (row: MatrixRow) => boolean) => Matrix`                                                                                                                                                                        | Clones a matrix keeping only rows that satisfy `predicate`.                                                                                                                                     |
 
 `dropRegistration` is the mechanic `createSignal`'s one-shot and scope-abort paths share, exported
 because both of them call it rather than because a consumer was expected to. Reaching it takes a
@@ -3177,6 +3178,7 @@ import {
 	describeMatrixFinding,
 	dropMatrixRow,
 	filterMatrixDistinct,
+	filterMatrixRows,
 	findMatrixWitness,
 	matchesMatrixBoth,
 	matchesMatrixValue,
@@ -3330,6 +3332,7 @@ try {
 	replaceMatrixOutcome(matrix, 'lamps-1', 'lit', 'no')
 	replaceMatrixWhy(matrix, 'lamps-1', 'Dark room.')
 	scanMatrix(appendMatrixConflict(matrix, 'lamps-1', 'lit', 'no')).length // 2
+	filterMatrixRows(matrix, (row) => row.state === 'holds').rows.length // 1
 } finally {
 	scratch.destroy()
 }
