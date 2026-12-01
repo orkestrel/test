@@ -1,4 +1,5 @@
 import type {
+	ChunkParserInterface,
 	EventSourceInterface,
 	RecorderInterface,
 	SignalInterface,
@@ -566,4 +567,16 @@ export function ignoreEvent(): void {
 
 export function createEventListener(): EventListenerObject {
 	return { handleEvent: ignoreEvent }
+}
+
+/** Splits incoming chunks on line feeds and retains trailing partial lines across calls. */
+export class TestLineParser implements ChunkParserInterface<string> {
+	#pending = ''
+
+	parse(chunk: string): readonly string[] {
+		this.#pending += chunk
+		const parts = this.#pending.split('\n')
+		this.#pending = parts.pop() ?? ''
+		return parts.filter((part) => part.length > 0)
+	}
 }

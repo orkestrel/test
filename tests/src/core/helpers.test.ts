@@ -1,11 +1,16 @@
 import type { DisclosureContext } from '../../setup.js'
 import type { JSONSafe, SignalRegistration, StatechartStatus } from '@src/core'
+import { seededRandom } from '@orkestrel/contract'
 import {
+	buildChunkSequences,
 	buildRefusal,
 	buildRetryExhausted,
 	captureError,
 	captureProduction,
+	feedChunks,
+	partitionChunks,
 	renderRetryValue,
+	sliceChunks,
 	TIMER_LEAD,
 	checkBounds,
 	collect,
@@ -44,6 +49,7 @@ import {
 	createStreamSource,
 	REFUSAL,
 	TestCounter,
+	TestLineParser,
 	TestValue,
 } from '../../setup.js'
 
@@ -1364,5 +1370,59 @@ describe('renderRetryValue', () => {
 				},
 			}),
 		).toBe('[unrenderable]')
+	})
+})
+
+describe('feedChunks', () => {
+	it('feeds ordered text chunks through a parser and flattens decoded records', () => {
+		const parser = new TestLineParser()
+
+		expect(feedChunks(parser, ['al', 'pha\n', '', 'be', 'ta\n'])).toStrictEqual(['alpha', 'beta'])
+		expect(feedChunks(parser, [])).toStrictEqual([])
+	})
+})
+
+describe('sliceChunks', () => {
+	it('slices non-empty text evenly and returns one empty slice for empty text', () => {
+		expect(sliceChunks('abcde', 2)).toStrictEqual(['ab', 'cd', 'e'])
+		expect(sliceChunks('ab', 10)).toStrictEqual(['ab'])
+		expect(sliceChunks('', 4)).toStrictEqual([''])
+	})
+
+	it('refuses non-positive or non-integer chunk sizes', () => {
+		for (const invalid of [0, -2, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+			expect(() => sliceChunks('abc', invalid)).toThrow('Chunk size must be a positive integer')
+		}
+	})
+})
+
+describe('buildChunkSequences', () => {
+	it('combines default or custom fixed-width slices with every single-cut two-way split', () => {
+		expect(buildChunkSequences('ab', [1])).toStrictEqual([
+			['a', 'b'],
+			['', 'ab'],
+			['a', 'b'],
+			['ab', ''],
+		])
+		expect(buildChunkSequences('abcdef')).toHaveLength(14)
+		expect(buildChunkSequences('')).toStrictEqual([[''], [''], [''], [''], [''], [''], ['', '']])
+		expect(() => buildChunkSequences('ab', [0])).toThrow('Chunk size must be a positive integer')
+	})
+})
+
+describe('partitionChunks', () => {
+	it('partitions text deterministically into non-empty slices covering the full string', () => {
+		const corpus = 'alpha:beta:gamma:'.repeat(250)
+		const first = partitionChunks(corpus, seededRandom(7))
+		const second = partitionChunks(corpus, seededRandom(7))
+
+		expect(first).toStrictEqual(second)
+		expect(first.every((chunk) => chunk.length > 0)).toBe(true)
+		expect(first.join('')).toBe(corpus)
+		expect(partitionChunks('', seededRandom(7))).toStrictEqual([])
+
+		const clamped = partitionChunks('abcd', () => Number.NaN)
+		expect(clamped).toStrictEqual(['a', 'b', 'c', 'd'])
+		expect(partitionChunks('abcd', () => 99)).toStrictEqual(['abcd'])
 	})
 })

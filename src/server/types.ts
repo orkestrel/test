@@ -513,3 +513,62 @@ export interface ProgressPluginInterface {
 	 */
 	configureVitest(context: VitestPluginContext): void
 }
+
+/** Configures synchronous Node script execution. */
+export interface NodeScriptOptions {
+	/** Sets the working directory for the child Node process. */
+	readonly directory?: string
+	/** Passes command-line arguments after the script path. */
+	readonly arguments?: readonly string[]
+	/** Supplies the environment variables for the child process. */
+	readonly environment?: Readonly<Record<string, string | undefined>>
+	/** Provides standard input text written to the script before execution closes stdin. */
+	readonly input?: string
+	/** Caps script runtime in milliseconds before termination. */
+	readonly timeout?: number
+}
+
+/** Carries exit metadata and decoded output captured from a Node script run. */
+export interface NodeScriptResult {
+	/** Holds the numeric exit status, or `undefined` when terminated by signal or spawn failure. */
+	readonly status: number | undefined
+	/** Holds the terminating signal name, or `undefined` when the process exited normally. */
+	readonly signal: NodeJS.Signals | undefined
+	/** Holds decoded UTF-8 standard output. */
+	readonly stdout: string
+	/** Holds decoded UTF-8 standard error. */
+	readonly stderr: string
+	/** Holds combined standard output followed by standard error. */
+	readonly output: string
+}
+
+/** Views the child-process members needed to test exit state, kill a live process, and await its `exit` event. */
+export interface ChildHandle {
+	/** Reports the process exit code once terminated normally, or `null` while running. */
+	readonly exitCode: number | null
+	/** Reports the terminating signal once signalled, or `null` while running. */
+	readonly signalCode: NodeJS.Signals | null
+	/** Holds the operating-system process identifier when spawned. */
+	readonly pid?: number | undefined
+	/**
+	 * Subscribes a one-shot exit listener.
+	 *
+	 * @param event - The `'exit'` event name.
+	 * @param listener - Callback invoked once the process exits.
+	 */
+	once(event: 'exit', listener: () => void): unknown
+	/**
+	 * Removes a previously registered exit listener.
+	 *
+	 * @param event - The `'exit'` event name.
+	 * @param listener - Callback previously passed to `once`.
+	 */
+	off(event: 'exit', listener: () => void): unknown
+	/**
+	 * Sends a signal to the child process.
+	 *
+	 * @param signal - The POSIX signal or numeric signal code.
+	 * @returns True if the signal was dispatched; false otherwise.
+	 */
+	kill(signal?: NodeJS.Signals | number): boolean
+}

@@ -1,6 +1,6 @@
 {
 	"name": "@orkestrel/test",
-	"version": "0.0.47",
+	"version": "0.0.48",
 	"description": "The test helpers the Orkestrel fleet repeats — a call recorder, a real delay, JSON and async collectors, an owned scratch directory with a source-file walker, and a browser journey layer that drives real interfaces by role and accessible name. Part of the @orkestrel line.",
 	"keywords": [],
 	"homepage": "https://github.com/orkestrel/test#readme",
@@ -89,11 +89,11 @@
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.2",
-		"@orkestrel/browser": "^0.0.36",
-		"@orkestrel/guide": "^0.0.34",
-		"@orkestrel/probe": "^0.0.33",
+		"@orkestrel/browser": "^0.0.37",
+		"@orkestrel/guide": "^0.0.35",
+		"@orkestrel/probe": "^0.0.34",
 		"@orkestrel/reason": "^0.0.23",
-		"@orkestrel/scaffold": "^0.0.149",
+		"@orkestrel/scaffold": "^0.0.150",
 		"@types/node": "^26.6.11",
 		"@vitest/browser-playwright": "^5.1.2",
 		"oxfmt": "^0.81.0",

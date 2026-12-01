@@ -85,6 +85,7 @@ import {
 	selectEntries,
 	selectUntypable,
 	targetToDeclaration,
+	TestChildHandle,
 	writeConsumerProbe,
 	writeFile,
 	writeProject,
@@ -611,4 +612,18 @@ describe('server and progress fixture helpers', () => {
 			expect(nested.report).toBeDefined()
 		},
 	)
+
+	it('tracks listeners and kill calls on TestChildHandle', () => {
+		const handle = new TestChildHandle(null, null, 42)
+		const listener = createRecorder().handler
+		expect(handle.exitCode).toBeNull()
+		expect(handle.signalCode).toBeNull()
+		expect(handle.pid).toBe(42)
+		handle.once('exit', listener)
+		expect(handle.exitListeners).toBe(1)
+		handle.off('exit', listener)
+		expect(handle.exitListeners).toBe(0)
+		expect(handle.kill()).toBe(true)
+		expect(handle.killed).toBe(1)
+	})
 })

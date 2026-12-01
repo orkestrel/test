@@ -1,5 +1,6 @@
 import type { Result } from '@orkestrel/contract'
 import type {
+	ChunkParserInterface,
 	EventSubscriber,
 	HeadersSource,
 	JSONSafe,
@@ -801,4 +802,105 @@ export function renderRetryValue(value: unknown): string {
 	if (serialized.success) return serialized.value
 	const text = attempt(() => String(value))
 	return text.success ? text.value : '[unrenderable]'
+}
+
+/**
+ * Feeds every text chunk through a parser in order and returns the flattened records.
+ *
+ * @typeParam T - The decoded record type.
+ * @param parser - The incremental chunk parser to feed.
+ * @param chunks - The ordered text chunks to decode.
+ * @returns The combined records produced across all chunks.
+ * @example
+ * ```ts
+ * import type { ChunkParserInterface } from '@orkestrel/test'
+ * import { feedChunks } from '@orkestrel/test'
+ *
+ * const parser: ChunkParserInterface<string> = { parse: (chunk) => (chunk.length === 0 ? [] : [chunk]) }
+ * feedChunks(parser, ['a', '', 'b']) // ['a', 'b']
+ * ```
+ */
+export function feedChunks<T>(
+	parser: ChunkParserInterface<T>,
+	chunks: readonly string[],
+): readonly T[] {
+	return chunks.flatMap((chunk) => parser.parse(chunk))
+}
+
+/**
+ * Slices text into consecutive chunks of at most `size` UTF-16 code units.
+ *
+ * @param text - The text to slice.
+ * @param size - The positive integer slice width in UTF-16 code units.
+ * @returns The sliced chunks, or `['']` when `text` is empty.
+ * @throws An `Error` reading `Chunk size must be a positive integer` when `size` is not a positive integer.
+ * @example
+ * ```ts
+ * import { sliceChunks } from '@orkestrel/test'
+ *
+ * sliceChunks('abcde', 2) // ['ab', 'cd', 'e']
+ * sliceChunks('', 4) // ['']
+ * ```
+ */
+export function sliceChunks(text: string, size: number): readonly string[] {
+	if (!isInteger(size) || size <= 0) throw new Error('Chunk size must be a positive integer')
+	if (text.length === 0) return ['']
+	const slices: string[] = []
+	for (let offset = 0; offset < text.length; offset += size) {
+		slices.push(text.slice(offset, offset + size))
+	}
+	return slices
+}
+
+/**
+ * Builds deterministic fixed-size and two-way split chunk sequences for chunk-invariance testing.
+ *
+ * @param text - The text stream to partition across schedules.
+ * @param sizes - The positive integer fixed widths; defaults to `[1, 2, 3, 5, 7, 13]` plus `text.length` when non-empty.
+ * @returns Each fixed-width slicing followed by every single-cut two-way split `[text.slice(0, cut), text.slice(cut)]`.
+ * @throws An `Error` reading `Chunk size must be a positive integer` when any width in `sizes` is not a positive integer.
+ * @example
+ * ```ts
+ * import { buildChunkSequences } from '@orkestrel/test'
+ *
+ * buildChunkSequences('ab', [1]) // [['a', 'b'], ['', 'ab'], ['a', 'b'], ['ab', '']]
+ * ```
+ */
+export function buildChunkSequences(
+	text: string,
+	sizes?: readonly number[],
+): ReadonlyArray<readonly string[]> {
+	const widths = sizes ?? [1, 2, 3, 5, 7, 13, ...(text.length > 0 ? [text.length] : [])]
+	return [
+		...widths.map((width) => sliceChunks(text, width)),
+		...Array.from({ length: text.length + 1 }, (_, cut) => [text.slice(0, cut), text.slice(cut)]),
+	]
+}
+
+/**
+ * Splits text into consecutive non-empty chunks using bounded pseudo-random step sizes.
+ *
+ * @param text - The text to partition.
+ * @param random - A unit-interval generator returning values in `[0, 1)`; out-of-range or non-finite values clamp to `[0, 1]`.
+ * @returns Consecutive non-empty slices whose concatenation equals `text`, or `[]` when `text` is empty.
+ * @example
+ * ```ts
+ * import { seededRandom } from '@orkestrel/contract'
+ * import { partitionChunks } from '@orkestrel/test'
+ *
+ * partitionChunks('abcdef', seededRandom(1)).join('') // 'abcdef'
+ * ```
+ */
+export function partitionChunks(text: string, random: () => number): readonly string[] {
+	const chunks: string[] = []
+	const state = { offset: 0 }
+	while (state.offset < text.length) {
+		const remaining = text.length - state.offset
+		const draw = random()
+		const fraction = isFiniteNumber(draw) ? Math.min(1, Math.max(0, draw)) : 0
+		const step = Math.min(remaining, Math.max(1, Math.floor(fraction * remaining) + 1))
+		chunks.push(text.slice(state.offset, state.offset + step))
+		state.offset += step
+	}
+	return chunks
 }

@@ -6,8 +6,11 @@
 
 import type { Duplex } from 'node:stream'
 import type * as Server from '@orkestrel/test/server'
+import type { ChildHandle } from '@src/server'
 import type { GuideScan, LoaderEvents, Schema, JSONCopyFixture } from './setup.js'
 import { GuideCommand } from '@orkestrel/guide/server'
+import { seededRandom } from '@orkestrel/contract'
+import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -78,6 +81,7 @@ await new GuideCommand({
 	const { computeSymbolKey, findMissing, findMissingSymbols } = await import('@orkestrel/guide')
 	const {
 		appendMatrixConflict,
+		buildChunkSequences,
 		buildRefusal,
 		buildMatrixSubjects,
 		captureError,
@@ -92,11 +96,13 @@ await new GuideCommand({
 		createSignal,
 		createTeardown,
 		dropMatrixRow,
+		feedChunks,
 		filterMatrixRows,
 		findMatrixWitness,
 		flattenHeaders,
 		invokeUnchecked,
 		parseMatrix,
+		partitionChunks,
 		readProperty,
 		renderMatrixFindings,
 		renderMatrixOwed,
@@ -116,6 +122,7 @@ await new GuideCommand({
 		scanMatrixSpoken,
 		scanMatrixTransitions,
 		scanMatrixUnlisted,
+		sliceChunks,
 		STATECHART_ATTRIBUTES,
 		STATECHART_STATUSES,
 		traceMatrix,
@@ -129,6 +136,8 @@ await new GuideCommand({
 		createLoopback,
 		createScratch,
 		destroyScratch,
+		executeNodeProbe,
+		executeNodeScript,
 		listMatrices,
 		readInventory,
 		readMatrices,
@@ -137,6 +146,8 @@ await new GuideCommand({
 		resolveContained,
 		supportsDirectoryLinks,
 		supportsFileLinks,
+		terminateChild,
+		terminatePid,
 	} = await import('@src/server')
 	const {
 		advanceGuideScan,
@@ -152,6 +163,7 @@ await new GuideCommand({
 		ScriptedLoader,
 		serializeSchema,
 		TestCounter,
+		TestLineParser,
 		TestValue,
 	} = await import('./setup.js')
 	const { afterEach, describe, expect, it } = await import('vitest')
@@ -1146,6 +1158,42 @@ await new GuideCommand({
 			} finally {
 				scratch.destroy()
 			}
+		})
+
+		// guides/test.md → Patterns → "Slice and feed incremental chunks".
+		it('slices, partitions, and feeds incremental chunks through a parser', () => {
+			const parser = new TestLineParser()
+			expect(sliceChunks('abcde', 2)).toStrictEqual(['ab', 'cd', 'e'])
+			expect(buildChunkSequences('ab', [1])).toStrictEqual([
+				['a', 'b'],
+				['', 'ab'],
+				['a', 'b'],
+				['ab', ''],
+			])
+			expect(partitionChunks('alpha\nbeta\n', seededRandom(1)).join('')).toBe('alpha\nbeta\n')
+			expect(feedChunks(parser, ['al', 'pha\nbe', 'ta\n'])).toStrictEqual(['alpha', 'beta'])
+		})
+
+		// guides/test.md → Patterns → "Run Node probes and stop child processes".
+		it('executes Node scripts and contained probes and terminates child processes', async () => {
+			const scratch = createScratch({ files: { 'echo.mjs': "console.log('ready')" } })
+			try {
+				expect(executeNodeScript('echo.mjs', { directory: scratch.path }).output.trim()).toBe(
+					'ready',
+				)
+				expect(executeNodeProbe(scratch.path, 'probe.mjs', "console.log('ok')")).toBe('ok')
+			} finally {
+				scratch.destroy()
+			}
+
+			const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'])
+			terminatePid(child.pid)
+			await terminateChild(child)
+
+			const next = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'])
+			const handle: ChildHandle = next
+			expect(handle.kill('SIGKILL')).toBe(true)
+			await terminateChild(next)
 		})
 	})
 

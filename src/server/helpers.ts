@@ -4,8 +4,11 @@ import type { ChooserRequest, WaitOptions } from '@src/core'
 import type { FileChooser, Page } from 'playwright'
 import type { SerializedError } from 'vitest/node'
 import type {
+	ChildHandle,
 	ChooserContext,
 	InventoryOptions,
+	NodeScriptOptions,
+	NodeScriptResult,
 	ProgressError,
 	ProgressEvent,
 	ProgressFailure,
@@ -17,6 +20,7 @@ import type {
 	UpgradeResult,
 } from './types.js'
 import { Buffer } from 'node:buffer'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
 	closeSync,
@@ -40,7 +44,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
-import { attempt, holds, isNumber, isObject, isString } from '@orkestrel/contract'
+import { attempt, holds, isInteger, isNumber, isObject, isString } from '@orkestrel/contract'
 import { checkBounds, decodeJSONLines, waitForDelay, waitForEvent } from '@src/core'
 import {
 	PROGRESS_BRAND,
@@ -1475,4 +1479,135 @@ export function renderProgress(runs: readonly ProgressRun[]): string {
 			].join('\n')
 		})
 		.join('\n')
+}
+
+/**
+ * Executes a Node script file synchronously under the current runtime binary and returns its exit metadata and decoded output.
+ *
+ * @param path - The script path executed as Node's entry file.
+ * @param options - Optional working directory, script arguments, environment variables, stdin text, and timeout in milliseconds.
+ * @returns The frozen exit status, terminating signal, `stdout`, `stderr`, and combined `output`.
+ * @throws An `Error` when `options.timeout` is invalid per {@link checkBounds}, or the spawn error when Node fails to start the child.
+ * @example
+ * ```ts
+ * import { createScratch, executeNodeScript } from '@orkestrel/test/server'
+ *
+ * const scratch = createScratch({ files: { 'echo.mjs': "console.log('ready')" } })
+ * try {
+ * 	executeNodeScript('echo.mjs', { directory: scratch.path }).output.trim() // 'ready'
+ * } finally {
+ * 	scratch.destroy()
+ * }
+ * ```
+ */
+export function executeNodeScript(path: string, options?: NodeScriptOptions): NodeScriptResult {
+	if (options?.timeout !== undefined) checkBounds('Script', options.timeout, 0)
+	const result = spawnSync(process.execPath, [path, ...(options?.arguments ?? [])], {
+		cwd: options?.directory,
+		env: options?.environment,
+		input: options?.input,
+		timeout: options?.timeout,
+		encoding: 'utf8',
+		windowsHide: true,
+	})
+	if (result.error !== undefined) throw result.error
+	const stdout = result.stdout ?? ''
+	const stderr = result.stderr ?? ''
+	return Object.freeze({
+		status: result.status ?? undefined,
+		signal: result.signal ?? undefined,
+		stdout,
+		stderr,
+		output: `${stdout}${stderr}`,
+	})
+}
+
+/**
+ * Writes a contained Node probe script inside `directory`, runs it synchronously, and returns its trimmed combined output.
+ *
+ * @param directory - The absolute root directory containing the written probe file and serving as working directory.
+ * @param target - The relative or absolute script path below `directory`.
+ * @param source - The UTF-8 JavaScript or TypeScript source written before execution.
+ * @param options - Optional script arguments, environment variables, stdin text, and timeout in milliseconds.
+ * @returns The trimmed combined stdout and stderr produced by the exiting script.
+ * @throws An `Error` when `target` resolves outside `directory`, spawning fails, or the script exits with a non-zero or signal status.
+ * @example
+ * ```ts
+ * import { createScratch, executeNodeProbe } from '@orkestrel/test/server'
+ *
+ * const scratch = createScratch()
+ * try {
+ * 	executeNodeProbe(scratch.path, 'probe.mjs', "console.log('42')") // '42'
+ * } finally {
+ * 	scratch.destroy()
+ * }
+ * ```
+ */
+export function executeNodeProbe(
+	directory: string,
+	target: string,
+	source: string,
+	options?: Omit<NodeScriptOptions, 'directory'>,
+): string {
+	const path = requireContained(directory, target)
+	mkdirSync(dirname(path), { recursive: true })
+	writeFileSync(path, source, 'utf8')
+	const result = executeNodeScript(path, { ...options, directory })
+	const output = result.output.trim()
+	if (result.status !== 0) {
+		throw new Error(
+			`Node probe '${target}' exited with ${result.status === undefined ? String(result.signal) : String(result.status)}: ${output}`,
+		)
+	}
+	return output
+}
+
+/**
+ * Sends `SIGKILL` to a positive integer process id during cleanup without failing when the process has already exited.
+ *
+ * @param pid - The target process identifier, or `undefined` / non-positive when no process was started.
+ * @example
+ * ```ts
+ * import { terminatePid } from '@orkestrel/test/server'
+ *
+ * terminatePid(undefined)
+ * ```
+ */
+export function terminatePid(pid: number | undefined): void {
+	if (isInteger(pid) && pid > 0) holds(() => process.kill(pid, 'SIGKILL'))
+}
+
+/**
+ * Force-kills a child process handle with `SIGKILL` and awaits its `exit` event when it has not exited already.
+ *
+ * @param child - The child process handle to inspect, signal, and wait on.
+ * @param timeout - The maximum wait in milliseconds after signalling; defaults to `5_000`.
+ * @returns A promise resolving once the handle has exited or settling immediately when `exitCode` or `signalCode` is already set.
+ * @throws An `Error` when `timeout` is invalid per {@link checkBounds}, or when `exit` does not fire within `timeout` milliseconds.
+ * @example
+ * ```ts
+ * import { spawn } from 'node:child_process'
+ * import { terminateChild } from '@orkestrel/test/server'
+ *
+ * const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'])
+ * await terminateChild(child)
+ * ```
+ */
+export async function terminateChild(child: ChildHandle, timeout = 5_000): Promise<void> {
+	checkBounds('Terminate', timeout, 0)
+	if (child.exitCode !== null || child.signalCode !== null) return
+	const exited = Promise.withResolvers<void>()
+	const expiry = Promise.withResolvers<never>()
+	child.once('exit', exited.resolve)
+	const timer = setTimeout(() => {
+		expiry.reject(new Error(`Child process did not exit within ${timeout}ms`))
+	}, timeout)
+	try {
+		holds(() => child.kill('SIGKILL'))
+		if (child.exitCode !== null || child.signalCode !== null) return
+		await Promise.race([exited.promise, expiry.promise])
+	} finally {
+		clearTimeout(timer)
+		child.off('exit', exited.resolve)
+	}
 }

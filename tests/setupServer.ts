@@ -2,11 +2,11 @@ import type { PlaywrightProviderOptions } from '@vitest/browser-playwright'
 import type { ChildProcess, SpawnSyncReturns } from 'node:child_process'
 import type { TestContext } from 'vitest'
 import type { Reporter } from 'vitest/node'
-import type { ProgressEvent, ScratchInterface } from '@src/server'
+import type { ChildHandle, ProgressEvent, ScratchInterface } from '@src/server'
 import type { DistributionResolution, Format } from './setup.js'
 import { attempt, isArray, isObject, isString } from '@orkestrel/contract'
 import { spawnSync } from 'node:child_process'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { createServer } from 'node:http'
 import type { Server } from 'node:net'
 import { createRequire } from 'node:module'
@@ -1613,4 +1613,54 @@ export async function cleanupHeldProcess(child: ChildProcess, root: string): Pro
 		await once(child, 'exit').catch(() => {})
 	}
 	if (existsSync(root)) rmSync(root, { force: true, recursive: true })
+}
+
+/** Records `exit` subscriptions and `kill` signals on an inert child handle fixture. */
+export class TestChildHandle implements ChildHandle {
+	#events = new EventEmitter()
+	#exitCode: number | null
+	#signalCode: NodeJS.Signals | null
+	#pid: number
+	#killed = 0
+
+	constructor(exitCode: number | null = null, signalCode: NodeJS.Signals | null = null, pid = 1) {
+		this.#exitCode = exitCode
+		this.#signalCode = signalCode
+		this.#pid = pid
+	}
+
+	get exitCode(): number | null {
+		return this.#exitCode
+	}
+
+	get signalCode(): NodeJS.Signals | null {
+		return this.#signalCode
+	}
+
+	get pid(): number {
+		return this.#pid
+	}
+
+	get killed(): number {
+		return this.#killed
+	}
+
+	get exitListeners(): number {
+		return this.#events.listenerCount('exit')
+	}
+
+	once(event: 'exit', listener: () => void): this {
+		this.#events.once(event, listener)
+		return this
+	}
+
+	off(event: 'exit', listener: () => void): this {
+		this.#events.off(event, listener)
+		return this
+	}
+
+	kill(): boolean {
+		this.#killed++
+		return true
+	}
 }

@@ -8,6 +8,7 @@ import {
 	PROGRESS_BROKEN_EVENTS,
 	PROGRESS_LIVE_EVENTS,
 	PROGRESS_WALL,
+	TestChildHandle,
 } from '../../setupServer.js'
 import type { Duplex } from 'node:stream'
 import type {
@@ -55,6 +56,8 @@ import {
 	createLoopback,
 	createScratch,
 	destroyScratch,
+	executeNodeProbe,
+	executeNodeScript,
 	extractProgressError,
 	extractProgressEvents,
 	filterProgressEvents,
@@ -82,6 +85,8 @@ import {
 	resolveContained,
 	supportsCase,
 	supportsMode,
+	terminateChild,
+	terminatePid,
 	waitForSocketClose,
 } from '@src/server'
 import { describe, expect, it } from 'vitest'
@@ -2479,5 +2484,124 @@ describe('renderProgress', () => {
 			].join('\n'),
 		)
 		expect(renderProgress([])).toBe('')
+	})
+})
+
+describe('executeNodeScript', () => {
+	it('runs a Node script with options and captures stdout, stderr, and status', () => {
+		const scratch = createScratch({
+			files: {
+				'echo.mjs': [
+					"import { readFileSync } from 'node:fs'",
+					"const stdin = readFileSync(0, 'utf8')",
+					'console.log(JSON.stringify({ args: process.argv.slice(2), env: process.env.PROBE_FLAG, stdin }))',
+					"console.error('warn-line')",
+					'process.exit(3)',
+				].join('\n'),
+			},
+		})
+		try {
+			const result = executeNodeScript('echo.mjs', {
+				directory: scratch.path,
+				arguments: ['one', 'two'],
+				environment: { ...process.env, PROBE_FLAG: 'enabled' },
+				input: 'payload',
+			})
+			expect(result.status).toBe(3)
+			expect(result.signal).toBeUndefined()
+			expect(JSON.parse(result.stdout.trim())).toStrictEqual({
+				args: ['one', 'two'],
+				env: 'enabled',
+				stdin: 'payload',
+			})
+			expect(result.stderr.trim()).toBe('warn-line')
+			expect(result.output).toBe(`${result.stdout}${result.stderr}`)
+			expect(Object.isFrozen(result)).toBe(true)
+			expect(() => executeNodeScript('echo.mjs', { directory: scratch.path, timeout: -1 })).toThrow(
+				'Script budget must be finite and non-negative',
+			)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('reports spawn errors and signal termination on timeout', () => {
+		const scratch = createScratch({
+			files: {
+				'spin.mjs': 'setInterval(() => {}, 1000)',
+			},
+		})
+		try {
+			expect(() =>
+				executeNodeScript('spin.mjs', { directory: scratch.path, timeout: 100 }),
+			).toThrow(/ETIMEDOUT/u)
+		} finally {
+			scratch.destroy()
+		}
+	})
+})
+
+describe('executeNodeProbe', () => {
+	it('writes a contained probe script, runs it cleanly, and refuses escapes or failures', () => {
+		const scratch = createScratch()
+		try {
+			expect(
+				executeNodeProbe(scratch.path, 'nested/ok.mjs', "console.log('  hello probe  ')"),
+			).toBe('hello probe')
+			expect(() => executeNodeProbe(scratch.path, '../escape.mjs', "console.log('nope')")).toThrow(
+				'Path outside scratch directory: ../escape.mjs',
+			)
+			expect(() =>
+				executeNodeProbe(
+					scratch.path,
+					'nested/fail.mjs',
+					"console.error('bad state'); process.exit(2)",
+				),
+			).toThrow("Node probe 'nested/fail.mjs' exited with 2: bad state")
+		} finally {
+			scratch.destroy()
+		}
+	})
+})
+
+describe('terminatePid', () => {
+	it('ignores invalid pids and terminates a live child process', async () => {
+		terminatePid(undefined)
+		terminatePid(0)
+		terminatePid(-1)
+		terminatePid(1.5)
+
+		const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'])
+		try {
+			const exited = once(child, 'exit')
+			terminatePid(child.pid)
+			await exited
+			expect(child.exitCode !== null || child.signalCode !== null).toBe(true)
+		} finally {
+			await terminateChild(child)
+		}
+	})
+})
+
+describe('terminateChild', () => {
+	it('settles immediately for an exited handle, kills a live child, and cleans up timeout listeners', async () => {
+		const exitedHandle = new TestChildHandle(0)
+		await terminateChild(exitedHandle)
+		expect(exitedHandle.killed).toBe(0)
+
+		const stalledHandle = new TestChildHandle()
+		await expect(terminateChild(stalledHandle, 20)).rejects.toThrow(
+			'Child process did not exit within 20ms',
+		)
+		expect(stalledHandle.killed).toBe(1)
+		expect(stalledHandle.exitListeners).toBe(0)
+
+		await expect(terminateChild(exitedHandle, -1)).rejects.toThrow(
+			'Terminate budget must be finite and non-negative',
+		)
+
+		const live = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'])
+		await terminateChild(live)
+		expect(live.exitCode !== null || live.signalCode !== null).toBe(true)
 	})
 })

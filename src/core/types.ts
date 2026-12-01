@@ -357,3 +357,14 @@ export interface ChooserRequest extends ChoiceOptions {
 	/** Holds the fixture selection; an empty collection clears the input. */
 	readonly files: readonly FixtureFile[]
 }
+
+/** Parses incremental text chunks into zero or more decoded records. */
+export interface ChunkParserInterface<T> {
+	/**
+	 * Feeds one text chunk and returns the records decoded from it.
+	 *
+	 * @param chunk - The text chunk to parse.
+	 * @returns The records decoded from this chunk, in order.
+	 */
+	parse(chunk: string): readonly T[]
+}

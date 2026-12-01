@@ -29,6 +29,7 @@ import {
 	ScriptedLoader,
 	serializeSchema,
 	TestCounter,
+	TestLineParser,
 	TestValue,
 } from './setup.js'
 
@@ -271,5 +272,9 @@ describe('signal and disclosure helpers', () => {
 		expect(ignoreEvent()).toBeUndefined()
 		const listener = createEventListener()
 		expect(() => listener.handleEvent(new Event('click'))).not.toThrow()
+		const parser = new TestLineParser()
+		expect(parser.parse('al')).toStrictEqual([])
+		expect(parser.parse('pha\n\nbe')).toStrictEqual(['alpha'])
+		expect(parser.parse('ta\n')).toStrictEqual(['beta'])
 	})
 })
