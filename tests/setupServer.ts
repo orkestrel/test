@@ -1,12 +1,14 @@
 import type { PlaywrightProviderOptions } from '@vitest/browser-playwright'
-import type { SpawnSyncReturns } from 'node:child_process'
+import type { ChildProcess, SpawnSyncReturns } from 'node:child_process'
 import type { TestContext } from 'vitest'
 import type { Reporter } from 'vitest/node'
 import type { ProgressEvent, ScratchInterface } from '@src/server'
 import type { DistributionResolution, Format } from './setup.js'
 import { attempt, isArray, isObject, isString } from '@orkestrel/contract'
 import { spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { createServer } from 'node:http'
+import type { Server } from 'node:net'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
@@ -1141,7 +1143,9 @@ export function runVitestFixture(
 // so every throw here removes the scratch tree on its way out.
 export function openStage(scratch: string, release: boolean): InstalledConsumerFixture | undefined {
 	try {
-		if (runNpm(PING, ROOT, join(scratch, 'cache')).status !== 0) {
+		const cache = join(scratch, 'cache')
+		mkdirSync(cache, { recursive: true })
+		if (runNpm(PING, ROOT, cache).status !== 0) {
 			if (!release) return undefined
 			throw new Error(
 				'The release gate requires a reachable npm registry, and npm ping did not answer',
@@ -1554,3 +1558,59 @@ export const PROGRESS_BROKEN_EVENTS: readonly ProgressEvent[] = Object.freeze([
 	},
 	{ event: 'end', reason: 'failed', overhead: 0.75, unhandled: [], time: 7_000, pid: 5 },
 ])
+
+/**
+ * Compiles one installed consumer probe and absent-subpath control per resolution and format pair.
+ */
+export function checkDistributionResolutions(
+	stage: InstalledConsumerFixture,
+	resolutions: readonly DistributionResolution[],
+	formats: ReadonlyArray<readonly [extension: string, format: Format]>,
+): { readonly reported: readonly string[]; readonly silent: readonly string[] } {
+	const name = readManifestName(join(stage.installed, 'package.json'))
+	const reported: string[] = []
+	const silent: string[] = []
+	for (const driver of resolutions) {
+		for (const [extension, format] of formats) {
+			const written = selectEntries(stage.entries, driver.conditions[format])
+			if (written.length === 0) continue
+			const label = `${driver.label}.${extension}`
+			const probe = `probe.${label}`
+			const specifiers = written.map((entry) => entry.specifier)
+			writeConsumerProbe(stage, probe, specifiers)
+			const project = writeProject(stage, probe, driver, [`./${probe}`])
+			for (const message of checkProject(stage, project)) {
+				reported.push(`${label}: ${message}`)
+			}
+			const control = `control.${label}`
+			writeConsumerProbe(stage, control, [`${name}${ABSENT_SUBPATH}`])
+			const refused = writeProject(stage, control, driver, [`./${control}`])
+			if (checkProject(stage, refused).length === 0) silent.push(label)
+		}
+	}
+	return { reported, silent }
+}
+
+/**
+ * Closes an HTTP server if it is still listening and settles once its handle closes.
+ */
+export async function closeListeningServer(server: Server): Promise<void> {
+	if (!server.listening) return
+	await new Promise<void>((resolveClose, rejectClose) => {
+		server.close((error) => {
+			if (error === undefined) resolveClose()
+			else rejectClose(error)
+		})
+	})
+}
+
+/**
+ * Stops a spawned child process that is still alive and removes its temporary root directory.
+ */
+export async function cleanupHeldProcess(child: ChildProcess, root: string): Promise<void> {
+	if (child.exitCode === null && child.signalCode === null) {
+		child.kill()
+		await once(child, 'exit').catch(() => {})
+	}
+	if (existsSync(root)) rmSync(root, { force: true, recursive: true })
+}

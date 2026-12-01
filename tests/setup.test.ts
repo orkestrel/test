@@ -1,12 +1,33 @@
+import type { GuideScan } from './setup.js'
+import { isRecord } from '@orkestrel/contract'
+import { createRecorder, createSignal, invokeUnchecked } from '@src/core'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+	actOnDisclosure,
+	advanceGuideScan,
+	arrangeDisclosure,
+	assertDisclosure,
+	buildDisclosure,
+	buildMarker,
+	carriesMarker,
 	createAsyncSource,
+	createEventListener,
+	createSignalListener,
 	createStreamSource,
+	Disclosure,
+	ignoreEvent,
 	isSerializableRecord,
+	normalizeComments,
+	parseSchema,
+	readFixtureValue,
+	renderKeys,
 	rewriteWindowsAbsolutePath,
 	ROUTED_FENCES,
+	ScriptedEventSource,
+	ScriptedLoader,
+	serializeSchema,
 	TestCounter,
 	TestValue,
 } from './setup.js'
@@ -42,18 +63,15 @@ describe('createAsyncSource', () => {
 describe('createStreamSource', () => {
 	it('enqueues each given value in order, then closes', async () => {
 		const reader = createStreamSource(['a', 'b', 'c']).getReader()
-		const collected: string[] = []
-		for (;;) {
-			const { done, value } = await reader.read()
-			if (done) break
-			collected.push(value)
-		}
-		expect(collected).toStrictEqual(['a', 'b', 'c'])
+		expect([await reader.read(), await reader.read(), await reader.read()]).toStrictEqual([
+			{ done: false, value: 'a' },
+			{ done: false, value: 'b' },
+			{ done: false, value: 'c' },
+		])
 
-		// The control: a stream that never closes never reports `done`, so the preceding loop would
-		// hang rather than pass silently. Read once more to confirm the close persists.
-		const settled = await reader.read()
-		expect(settled.done).toBe(true)
+		// The control: a stream that never closes never reports `done`.
+		// Read once more to confirm the close persists.
+		expect(await reader.read()).toStrictEqual({ done: true, value: undefined })
 	})
 })
 
@@ -136,5 +154,122 @@ describe('ROUTED_FENCES', () => {
 			expect(path.endsWith('.test.ts')).toBe(true)
 			expect(existsSync(join(process.cwd(), path))).toBe(true)
 		}
+	})
+})
+
+describe('scripted event sources', () => {
+	it('records subscriptions and invokes matching ScriptedLoader handlers', () => {
+		const listeners = createRecorder<readonly ['read' | 'fail', unknown]>()
+		const handled = createRecorder<readonly [string]>()
+		const loader = new ScriptedLoader(listeners, invokeUnchecked)
+		loader.on('read', (path) => {
+			handled.handler(path)
+		})
+		loader.emit('read', ['/tmp/a.txt'])
+		loader.emit('fail', ['denied', false])
+		expect(listeners.count).toBe(1)
+		expect(handled.calls).toStrictEqual([['/tmp/a.txt']])
+	})
+
+	it('tracks subscription counts and dispatches ScriptedEventSource events', () => {
+		const subscriptions = createRecorder<readonly ['progress' | 'ready', unknown]>()
+		const seen = createRecorder<readonly [string, number]>()
+		const source = new ScriptedEventSource(subscriptions, invokeUnchecked)
+		expect(source.count).toBe(0)
+		source.on('ready', (name, step) => {
+			seen.handler(name, step)
+		})
+		expect(source.count).toBe(1)
+		source.emit('progress', [1])
+		source.emit('ready', ['worker', 2])
+		expect(seen.calls).toStrictEqual([['worker', 2]])
+	})
+})
+
+describe('guide markers and schema helpers', () => {
+	it('builds marker comments and detects only trimmed marker lines', () => {
+		const marker = buildMarker('Patterns', 'Wait cleanly')
+		expect(marker).toBe('// guides/test.md → Patterns → "Wait cleanly"')
+		expect(carriesMarker(`  ${marker}\nit('runs', () => {})`, marker)).toBe(true)
+		expect(carriesMarker(`// mentions ${marker} inline`, marker)).toBe(false)
+	})
+
+	it('strips leading line comment markers, collapses whitespace, and renders key lists', () => {
+		expect(normalizeComments('// one\n//   two  \nthree')).toBe('onetwothree')
+		expect(renderKeys(['alpha', 'beta'])).toBe("['alpha', 'beta']")
+	})
+
+	it('serializes and validates Schema objects cleanly while refusing invalid values', () => {
+		const raw = serializeSchema({ name: 'User', fields: ['role', 'id'] })
+		expect(raw).toStrictEqual({ name: 'User', fields: ['id', 'role'] })
+		expect(parseSchema(raw, isRecord)).toStrictEqual({ name: 'User', fields: ['id', 'role'] })
+		expect(parseSchema({ name: 42, fields: [] }, isRecord)).toBeUndefined()
+		expect(parseSchema({ name: 'Bad', fields: [1] }, isRecord)).toBeUndefined()
+		expect(parseSchema('not-an-object', isRecord)).toBeUndefined()
+	})
+
+	it('tracks markdown section headings and fenced headings with advanceGuideScan', () => {
+		const lines = [
+			'## Section A',
+			'### First Example',
+			'```ts',
+			'const x = 1',
+			'```',
+			'#### Ignored Subheading',
+		]
+		const scan = lines.reduce<GuideScan>(advanceGuideScan, {
+			section: '',
+			heading: undefined,
+			open: undefined,
+			markers: [],
+		})
+		expect(scan).toStrictEqual({
+			section: 'Section A',
+			heading: 'First Example',
+			open: undefined,
+			markers: [['First Example', '// guides/test.md → Section A → "First Example"']],
+		})
+	})
+})
+
+describe('signal and disclosure helpers', () => {
+	it('observes receiver identity and listener counts via createSignalListener', () => {
+		const heard = createRecorder<readonly [unknown, number, number]>()
+		const instrument = createSignal()
+		const lifetime = createSignal()
+		const listener = createSignalListener(heard, instrument, lifetime)
+		listener.handleEvent(new Event('abort'))
+		expect(heard.calls).toStrictEqual([[listener, 0, 0]])
+	})
+
+	it('drives Disclosure state directly and through arrange/act/assert helpers', async () => {
+		const trail = createRecorder<readonly [string, string]>()
+		const verify = createRecorder<readonly [string, string]>()
+		const context = buildDisclosure(trail, () => Promise.resolve(), verify.handler)
+		expect(new Disclosure().state).toBe('closed')
+		arrangeDisclosure(context, 'open')
+		expect(context.disclosure.state).toBe('open')
+		await actOnDisclosure(context, 'hide')
+		assertDisclosure(context, 'closed')
+		await actOnDisclosure(context, 'show')
+		assertDisclosure(context, 'open')
+		expect(verify.calls).toStrictEqual([
+			['closed', 'closed'],
+			['open', 'open'],
+		])
+		expect(trail.calls).toStrictEqual([
+			['arrange', 'open'],
+			['act', 'hide'],
+			['assert', 'closed'],
+			['act', 'show'],
+			['assert', 'open'],
+		])
+	})
+
+	it('provides the fixed fixture value and no-op EventListenerObject', () => {
+		expect(readFixtureValue()).toBe('value')
+		expect(ignoreEvent()).toBeUndefined()
+		const listener = createEventListener()
+		expect(() => listener.handleEvent(new Event('click'))).not.toThrow()
 	})
 })

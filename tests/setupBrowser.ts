@@ -15,6 +15,7 @@ import {
 	render,
 	sendProtocol,
 	settleCapture,
+	stepFocus,
 	waitForFrame,
 	waitForStability,
 } from '@src/browser'
@@ -1227,4 +1228,66 @@ export async function skipUnrestoredPointer(context: {
 	readonly skip: (condition: boolean, note?: string) => void
 }): Promise<void> {
 	context.skip(!(await supportsPointerRestoration()), POINTER_RESTORATION)
+}
+
+/**
+ * Restores a captured DOM attribute value or removes the attribute when originally absent.
+ */
+export function restoreAttribute(element: Element, name: string, value: string | null): void {
+	if (value === null) element.removeAttribute(name)
+	else element.setAttribute(name, value)
+}
+
+/**
+ * Blurs `document.activeElement` when it is an `HTMLElement` so focus drops back to the body.
+ */
+export function blurActiveElement(): void {
+	if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+}
+
+/**
+ * Steps focus up to `limit` times, stopping early once `finish` receives focus.
+ */
+export async function collectFocusStops(
+	finish: HTMLElement,
+	limit: number,
+): Promise<ReadonlyArray<HTMLElement | undefined>> {
+	const stops: Array<HTMLElement | undefined> = []
+	for await (const focused of stepFocus(limit)) {
+		stops.push(focused)
+		if (focused === finish) break
+	}
+	return stops
+}
+
+/**
+ * Traverses a stylesheet with nested style rules skipped to match Veneer's layer scan order.
+ */
+export function scanVeneerLayers(
+	sheet: CSSStyleSheet,
+): ReadonlyArray<{ readonly rule: CSSRule; readonly layer?: string | undefined }> {
+	const pending: Array<{
+		readonly rule: CSSRule
+		readonly layer?: string | undefined
+		readonly selector?: string | undefined
+	}> = Array.from(sheet.cssRules, (rule) => ({ rule })).reverse()
+	const scanned: Array<{ readonly rule: CSSRule; readonly layer?: string | undefined }> = []
+	while (pending.length > 0) {
+		const entry = requireValue(pending.pop())
+		const { rule } = entry
+		if (rule instanceof CSSStyleRule && entry.selector !== undefined) continue
+		scanned.push(entry)
+		if (!(rule instanceof CSSGroupingRule || rule instanceof CSSStyleRule)) continue
+		const layer =
+			rule instanceof CSSLayerBlockRule
+				? entry.layer === undefined
+					? rule.name
+					: `${entry.layer}.${rule.name}`
+				: entry.layer
+		const selector = rule instanceof CSSStyleRule ? rule.selectorText : entry.selector
+		for (const child of Array.from(rule.cssRules).reverse()) {
+			pending.push({ rule: child, layer, selector })
+		}
+	}
+	return scanned
 }

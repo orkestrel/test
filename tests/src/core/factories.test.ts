@@ -214,7 +214,7 @@ describe('createSignal', () => {
 		expect(recorder.count).toBe(0)
 	})
 
-	it('does not tally a listener whose scoping signal is already aborted', () => {
+	it('ignores a listener whose scoping signal is already aborted', () => {
 		const instrument = createSignal()
 		const lifetime = new AbortController()
 		const recorder = createRecorder<readonly [event: Event]>()
@@ -417,7 +417,7 @@ describe('createTeardown', () => {
 		expect(teardown.count).toBe(0)
 	})
 
-	it('does nothing when destroyed empty or destroyed again', async () => {
+	it('remains idle when destroyed empty or destroyed again', async () => {
 		const teardown = createTeardown()
 		await expect(teardown.destroy()).resolves.toBeUndefined()
 

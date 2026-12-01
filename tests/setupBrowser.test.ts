@@ -14,20 +14,31 @@ import { createRecorder, requireValue, waitForCondition, waitForDelay } from '@s
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { page } from 'vitest/browser'
 import {
+	actOnDisclosure,
+	applyDarkTheme,
+	arrangeDisclosure,
+	assertDisclosure,
+	blurActiveElement,
+	buildDisclosure,
 	buildFileFixture,
 	buildFixture,
 	buildStylesheet,
 	climbContentEdge,
+	collectFocusStops,
+	dispatchFromShadow,
 	inferPointerRestoration,
 	MOTION_MARKUP,
 	MOTION_SHEET,
 	navigateMotion,
 	POINTER_RESTORATION,
+	readDisclosure,
 	readPointerMedia,
 	readSweepNames,
 	recordStyleReads,
 	resetFixtures,
 	restartTransition,
+	restoreAttribute,
+	scanVeneerLayers,
 	SETTLE_MARKUP,
 	SETTLE_SHEET,
 	shootSettled,
@@ -390,5 +401,87 @@ describe('skipUnrestoredPointer', () => {
 		expect(skips.calls).toStrictEqual([
 			[!matchMedia('(pointer: fine)').matches, POINTER_RESTORATION],
 		])
+	})
+})
+
+describe('shadow, theme, and disclosure helpers', () => {
+	it('dispatches composed events past a shadow boundary and isolates non-composed events', () => {
+		try {
+			expect(
+				dispatchFromShadow(new CustomEvent('probe', { bubbles: true, composed: true })),
+			).toStrictEqual(['probe'])
+			expect(
+				dispatchFromShadow(new CustomEvent('private', { bubbles: true, composed: false })),
+			).toStrictEqual([])
+		} finally {
+			resetFixtures()
+		}
+	})
+
+	it('drives the disclosure fixture across open and dismiss transitions', async () => {
+		const verify = createRecorder<readonly ['closed' | 'open', 'closed' | 'open']>()
+		const context = buildDisclosure(verify.handler)
+		try {
+			expect(readDisclosure(context)).toBe('closed')
+			await arrangeDisclosure(context, 'open')
+			expect(readDisclosure(context)).toBe('open')
+			await actOnDisclosure(context, 'dismiss')
+			assertDisclosure(context, 'closed')
+			await actOnDisclosure(context, 'toggle')
+			assertDisclosure(context, 'open')
+			expect(verify.calls).toStrictEqual([
+				['closed', 'closed'],
+				['open', 'open'],
+			])
+		} finally {
+			resetFixtures()
+		}
+	})
+
+	it('applies dark theme and restores DOM attributes cleanly', () => {
+		const previous = document.documentElement.getAttribute('data-theme')
+		try {
+			applyDarkTheme()
+			expect(document.documentElement.getAttribute('data-theme')).toBe('dark')
+			restoreAttribute(document.documentElement, 'data-theme', null)
+			expect(document.documentElement.hasAttribute('data-theme')).toBe(false)
+			restoreAttribute(document.documentElement, 'data-theme', 'light')
+			expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+		} finally {
+			restoreAttribute(document.documentElement, 'data-theme', previous)
+		}
+	})
+
+	it('blurs active elements back to document body and collects Tab stops until finish', async () => {
+		const container = buildFixture(
+			'<button type="button">First</button><button type="button">Second</button>',
+		)
+		try {
+			const [first, second] = container.querySelectorAll('button')
+			const firstButton = requireValue(first)
+			const secondButton = requireValue(second)
+			firstButton.focus()
+			expect(document.activeElement).toBe(firstButton)
+			expect(await collectFocusStops(secondButton, 4)).toStrictEqual([secondButton])
+			blurActiveElement()
+			expect(document.activeElement).toBe(document.body)
+		} finally {
+			resetFixtures()
+		}
+	})
+
+	it('scans stylesheet layers while skipping nested style rules', () => {
+		const style = buildStylesheet(
+			'@layer base { .outer { color: red; .inner { @layer nested { color: blue } } } }',
+		)
+		try {
+			const sheet = requireValue(style.sheet)
+			const layers = scanVeneerLayers(sheet)
+				.map((entry) => entry.layer)
+				.filter((layer) => layer !== undefined)
+			expect(layers).toStrictEqual(['base'])
+		} finally {
+			resetFixtures()
+		}
 	})
 })

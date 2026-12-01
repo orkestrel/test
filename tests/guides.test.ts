@@ -11,9 +11,8 @@ import { GuideCommand } from '@orkestrel/guide/server'
 import { EventEmitter } from 'node:events'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { createRequire, registerHooks } from 'node:module'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { runnerImport } from 'vite'
 import { createVitest } from 'vitest/node'
 import tsconfig from '../tsconfig.json' with { type: 'json' }
 
@@ -22,23 +21,46 @@ const EXAMPLE_LANGUAGE = 'ts'
 /** The one guide this package sources, whose tagline the README pitch equals. */
 const GUIDE_SPEC = 'guides/test.md'
 
-const {
-	module: { readInventory: reader },
-} = await runnerImport<typeof Server>('@orkestrel/test/server', {
-	root: fileURLToPath(new URL('../', import.meta.url)),
-	resolve: {
-		alias: Object.fromEntries(
-			Object.entries(tsconfig.compilerOptions.paths).flatMap(([key, values]) =>
-				values
-					.slice(0, 1)
-					.map((path): [string, string] => [
-						key,
-						fileURLToPath(new URL(`../${path}`, import.meta.url)),
-					]),
-			),
+function isInventoryReader(value: unknown): value is typeof Server.readInventory {
+	return typeof value === 'function'
+}
+
+function loadInventoryReader(): typeof Server.readInventory {
+	const aliases = new Map(
+		Object.entries(tsconfig.compilerOptions.paths).flatMap(([key, values]) =>
+			values
+				.slice(0, 1)
+				.map((path): [string, string] => [key, new URL(`../${path}`, import.meta.url).href]),
 		),
-	},
-})
+	)
+	const hook = registerHooks({
+		resolve(specifier, context, nextResolve) {
+			const mapped = aliases.get(specifier)
+			if (mapped !== undefined) return { shortCircuit: true, url: mapped }
+			if (specifier.endsWith('.js') && context.parentURL?.startsWith('file:') === true) {
+				const candidate = new URL(specifier.replace(/\.js$/u, '.ts'), context.parentURL)
+				if (existsSync(candidate)) return { shortCircuit: true, url: candidate.href }
+			}
+			return nextResolve(specifier, context)
+		},
+	})
+	try {
+		const loaded: unknown = createRequire(import.meta.url)('../src/server/index.ts')
+		if (
+			typeof loaded !== 'object' ||
+			loaded === null ||
+			!('readInventory' in loaded) ||
+			!isInventoryReader(loaded.readInventory)
+		) {
+			throw new Error('Failed to load readInventory from @orkestrel/test/server')
+		}
+		return loaded.readInventory
+	} finally {
+		hook.deregister()
+	}
+}
+
+const reader = loadInventoryReader()
 
 await new GuideCommand({
 	root: new URL('../', import.meta.url),
@@ -134,7 +156,7 @@ await new GuideCommand({
 	} = await import('./setup.js')
 	const { afterEach, describe, expect, it } = await import('vitest')
 
-	it('manifest lists the package guide', () => {
+	it('lists the package guide', () => {
 		expect(report.input).toEqual([])
 		expect(rows.length).toBeGreaterThan(0)
 		expect(rows.map((row) => row.entry.spec)).toContain(GUIDE_SPEC)
@@ -178,8 +200,9 @@ await new GuideCommand({
 		expect(readme).not.toContain('DOM globals and nothing else')
 	})
 
-	for (const { entry, guide, source } of rows) {
-		describe(`${entry.concept}`, () => {
+	describe.for(rows.map((row) => [row.entry.concept, row] as const))(
+		'%s',
+		([, { entry, guide, source }]) => {
 			it('uses only listed fence languages', () => {
 				expect(report.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
 			})
@@ -244,8 +267,8 @@ await new GuideCommand({
 			it('links only to test files that exist', () => {
 				expect(report.tests.filter((finding) => finding.spec === entry.spec)).toEqual([])
 			})
-		})
-	}
+		},
+	)
 
 	// Parity proves a documented name exists; it never proves a sentence about behaviour is true. Each
 	// case that follows runs one guide fence and asserts the values that fence's own comments claim, so

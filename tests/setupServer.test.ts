@@ -11,22 +11,84 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from 'node:fs'
+import { createServer as createHTTPServer } from 'node:http'
+import { connect, createServer as createNetServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { holds } from '@orkestrel/contract'
 import { describe, expect, it } from 'vitest'
-import {
-	CASE_SENSITIVE_FS,
-	createChooserFixture,
-	readChooserListeners,
-	DIRECTORY_LINKS,
-	FILE_LINKS,
-	matchesExitWindow,
-	POSIX_MODE,
-	RAW_BYTE_NAMES,
-	scanThreadStates,
-} from './setupServer.js'
+import { resolveBrowser, resolvePinnedBrowser } from '../configs/browsers.js'
 import { createRecorder, requireValue } from '@src/core'
+import { createLoopback, createScratch } from '@src/server'
+import { FORMATS, PING, RESOLUTIONS, RUNTIME_CONDITIONS } from './setup.js'
+import {
+	ABSENT_SUBPATH,
+	BROWSER_DRIVER,
+	buildProgressText,
+	buildStage,
+	bundleEntry,
+	CASE_SENSITIVE_FS,
+	checkDistributionResolutions,
+	checkProject,
+	checkSurface,
+	cleanupHeldProcess,
+	closeListeningServer,
+	collectTargets,
+	countSocketHandles,
+	createChooserFixture,
+	createServerFixture,
+	declaresCommonJS,
+	describeBrowser,
+	DIRECTORY_LINKS,
+	driveRuntime,
+	ESM_DRIVER,
+	ESM_DRIVER_SOURCE,
+	FILE_LINKS,
+	isDeclaration,
+	isModule,
+	isNames,
+	isNonArrayObject,
+	isPackageTarget,
+	launchBrowser,
+	matchesExitWindow,
+	matchesFile,
+	openStage,
+	overrideTemporaryDirectory,
+	PASSING_CASE_SOURCE,
+	POSIX_MODE,
+	probePermissionHold,
+	PROGRESS_LIVE_EVENTS,
+	RAW_BYTE_NAMES,
+	readBrowserExports,
+	readChooserListeners,
+	readContentType,
+	readDeclaration,
+	readDirectoryType,
+	readJson,
+	readManifestName,
+	readOutput,
+	readPackageType,
+	recordProgressRun,
+	renderPluginConfig,
+	requireStage,
+	resolveDeclaration,
+	resolvePackageTarget,
+	resolvesBrowser,
+	resolvesCommonJS,
+	resolveTarget,
+	ROOT,
+	runNode,
+	runNpm,
+	runVitestFixture,
+	scanThreadStates,
+	selectDrivers,
+	selectEntries,
+	selectUntypable,
+	targetToDeclaration,
+	writeConsumerProbe,
+	writeFile,
+	writeProject,
+} from './setupServer.js'
 
 describe('createChooserFixture', () => {
 	it('provides a real tester frame with a unique input selector and a duplicate control', async () => {
@@ -174,4 +236,379 @@ describe('matchesExitWindow', () => {
 		expect(matchesExitWindow(4100, {})).toBe(false)
 		expect(matchesExitWindow(4100, undefined)).toBe(false)
 	})
+})
+
+describe('host and process utilities', () => {
+	it('probes permission hold behavior and counts live TCP socket handles', async () => {
+		expect(typeof probePermissionHold()).toBe('boolean')
+		const baseline = countSocketHandles()
+		expect(baseline).toBeGreaterThanOrEqual(0)
+		const loopback = await createLoopback(createNetServer())
+		try {
+			const socket = connect(loopback.port, '127.0.0.1')
+			await once(socket, 'connect')
+			expect(countSocketHandles()).toBeGreaterThanOrEqual(baseline + 1)
+			socket.destroy()
+			await once(socket, 'close')
+		} finally {
+			await loopback.destroy()
+		}
+	})
+
+	it('overrides temporary-directory environment variables and restores them', () => {
+		const scratch = createScratch({ prefix: 'orkestrel-tmpdir-' })
+		const original = tmpdir()
+		const restore = overrideTemporaryDirectory(scratch.path)
+		try {
+			expect(tmpdir()).toBe(scratch.path)
+		} finally {
+			restore()
+			scratch.destroy()
+		}
+		expect(tmpdir()).toBe(original)
+	})
+
+	it('closes listening servers cleanly and is a no-op when idle', async () => {
+		const idle = createHTTPServer()
+		await expect(closeListeningServer(idle)).resolves.toBeUndefined()
+		const active = createHTTPServer()
+		await new Promise<void>((resolveReady) => {
+			active.listen(0, '127.0.0.1', resolveReady)
+		})
+		expect(active.listening).toBe(true)
+		await closeListeningServer(active)
+		expect(active.listening).toBe(false)
+	})
+
+	it('stops live child processes and deletes their root directories', async () => {
+		const root = mkdtempSync(join(tmpdir(), 'orkestrel-cleanup-proc-'))
+		writeFileSync(join(root, 'marker.txt'), 'held')
+		const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+			stdio: 'ignore',
+		})
+		await cleanupHeldProcess(child, root)
+		expect(child.exitCode !== null || child.signalCode !== null).toBe(true)
+		expect(existsSync(root)).toBe(false)
+
+		const exited = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' })
+		await once(exited, 'exit')
+		await expect(cleanupHeldProcess(exited, root)).resolves.toBeUndefined()
+	})
+})
+
+describe('distribution classifiers and file helpers', () => {
+	it('classifies plain objects, name arrays, package targets, modules, declarations, and content types', () => {
+		expect(isNonArrayObject({ a: 1 })).toBe(true)
+		expect(isNonArrayObject([])).toBe(false)
+		expect(isNonArrayObject(null)).toBe(false)
+		expect(isNames(['a', 'b'])).toBe(true)
+		expect(isNames(['a', 1])).toBe(false)
+		expect(isPackageTarget('./dist/index.js')).toBe(true)
+		expect(isPackageTarget('dist/index.js')).toBe(false)
+		expect(isPackageTarget('./../escape.js')).toBe(false)
+		expect(isPackageTarget('./node_modules/pkg/index.js')).toBe(false)
+		expect(isModule('./dist/index.mjs')).toBe(true)
+		expect(isModule('./dist/addon.node')).toBe(true)
+		expect(isModule('./dist/bin')).toBe(true)
+		expect(isModule('./package.json')).toBe(false)
+		expect(isDeclaration('./dist/index.d.cts')).toBe(true)
+		expect(isDeclaration('./dist/index.js')).toBe(false)
+		expect(readContentType('index.html')).toBe('text/html')
+		expect(readContentType('main.js')).toBe('text/javascript')
+		expect(readContentType('style.css')).toBe('text/css')
+		expect(readContentType('map.json')).toBe('application/json')
+		expect(readContentType('asset.bin')).toBe('application/octet-stream')
+	})
+
+	it('reads and writes JSON manifests, files, and subprocess outputs cleanly', () => {
+		const scratch = createScratch({ prefix: 'orkestrel-json-' })
+		try {
+			const manifestPath = join(scratch.path, 'nested', 'package.json')
+			writeFile(manifestPath, JSON.stringify({ name: '@fixture/pkg', type: 'module' }))
+			expect(matchesFile(manifestPath)).toBe(true)
+			expect(matchesFile(join(scratch.path, 'nested'))).toBe(false)
+			expect(readJson(manifestPath)).toStrictEqual({ name: '@fixture/pkg', type: 'module' })
+			expect(readManifestName(manifestPath)).toBe('@fixture/pkg')
+			const missingNamePath = join(scratch.path, 'nameless.json')
+			writeFile(missingNamePath, '{}')
+			expect(() => readManifestName(missingNamePath)).toThrow('declares no package name')
+
+			const result = runNode(['-e', "process.stdout.write('hello ')"], scratch.path)
+			expect(readOutput(result)).toBe('hello')
+			const npmVersion = runNpm(['--version'], scratch.path, join(scratch.path, 'npm-cache'))
+			expect(npmVersion.status).toBe(0)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('resolves package export conditions, targets, declarations, and module scopes', () => {
+		const scratch = createScratch({ prefix: 'orkestrel-resolve-' })
+		try {
+			const installed = join(scratch.path, 'pkg')
+			writeFile(join(installed, 'package.json'), JSON.stringify({ name: 'pkg', type: 'module' }))
+			writeFile(join(installed, 'dist/esm/index.mjs'), 'export const a = 1\n')
+			writeFile(join(installed, 'dist/esm/index.d.mts'), 'export declare const a: number\n')
+			writeFile(join(installed, 'dist/cjs/index.cjs'), 'exports.a = 1\n')
+			writeFile(join(installed, 'dist/cjs/index.d.cts'), 'export declare const a: number\n')
+			writeFile(join(installed, 'dist/cjs/package.json'), JSON.stringify({ type: 'commonjs' }))
+			writeFile(join(installed, 'dist/src/browser/index.js'), 'export const b = 2\n')
+			writeFile(join(installed, 'dist/src/browser/index.d.ts'), 'export declare const b: number\n')
+
+			const rootEntry = {
+				import: { types: './dist/esm/index.d.mts', default: './dist/esm/index.mjs' },
+				require: { types: './dist/cjs/index.d.cts', default: './dist/cjs/index.cjs' },
+			}
+			const browserEntry = {
+				browser: {
+					types: './dist/src/browser/index.d.ts',
+					default: './dist/src/browser/index.js',
+				},
+			}
+			expect(resolvePackageTarget(rootEntry, RUNTIME_CONDITIONS.module)).toStrictEqual({
+				target: './dist/esm/index.mjs',
+			})
+			expect(resolveTarget(rootEntry, RUNTIME_CONDITIONS.commonjs)).toBe('./dist/cjs/index.cjs')
+			expect(targetToDeclaration('./dist/cjs/index.cjs', installed)).toBe('./dist/cjs/index.d.cts')
+			expect(resolveDeclaration(rootEntry, ['types', 'import'], installed)).toBe(
+				'./dist/esm/index.d.mts',
+			)
+			expect(readPackageType(installed, './dist/cjs/index.cjs')).toBe('commonjs')
+			expect(readDirectoryType(installed, join(installed, 'dist/esm'))).toBe('module')
+			expect(resolvesBrowser(browserEntry)).toBe(true)
+			expect(resolvesBrowser(rootEntry)).toBe(false)
+			expect(resolvesCommonJS(rootEntry, installed)).toBe(true)
+			expect(declaresCommonJS(rootEntry, installed)).toBe(true)
+			expect(collectTargets(rootEntry)).toStrictEqual([
+				'./dist/esm/index.d.mts',
+				'./dist/esm/index.mjs',
+				'./dist/cjs/index.d.cts',
+				'./dist/cjs/index.cjs',
+			])
+			expect(readDeclaration(rootEntry, installed)).toStrictEqual({
+				module: './dist/esm/index.d.mts',
+				commonjs: './dist/cjs/index.d.cts',
+				browser: './dist/esm/index.d.mts',
+			})
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('drives isolated consumer typechecks, runtime exports, surface checks, and browser bundles', async () => {
+		const scratch = createScratch({ prefix: 'orkestrel-consumer-' })
+		try {
+			const consumer = join(scratch.path, 'consumer')
+			const installed = join(consumer, 'node_modules', '@fixture', 'demo')
+			writeFile(join(consumer, 'package.json'), JSON.stringify({ type: 'module' }))
+			writeFile(join(consumer, ESM_DRIVER), ESM_DRIVER_SOURCE)
+			writeFile(
+				join(installed, 'package.json'),
+				JSON.stringify({
+					name: '@fixture/demo',
+					type: 'module',
+					exports: {
+						'.': {
+							import: { types: './index.d.mts', default: './index.mjs' },
+						},
+						'./broken': {
+							require: './broken.cjs',
+						},
+					},
+				}),
+			)
+			writeFile(join(installed, 'index.mjs'), 'export const alpha = 1\n')
+			writeFile(join(installed, 'index.d.mts'), 'export declare const alpha: number\n')
+			writeFile(join(installed, 'broken.cjs'), 'exports.bad = 1\n')
+
+			const mainEntry = {
+				subpath: '.',
+				specifier: '@fixture/demo',
+				mapping: { import: { types: './index.d.mts', default: './index.mjs' } },
+				declaration: { module: true, commonjs: false, browser: false },
+				browser: false,
+				module: true,
+				commonjs: false,
+				required: false,
+			}
+			const brokenEntry = {
+				subpath: './broken',
+				specifier: '@fixture/demo/broken',
+				mapping: { require: './broken.cjs' },
+				declaration: { module: false, commonjs: false, browser: false },
+				browser: false,
+				module: false,
+				commonjs: false,
+				required: true,
+			}
+			const stage = {
+				consumer,
+				installed,
+				archives: ['fixture-demo.tgz'],
+				entries: [mainEntry],
+				subpaths: ['.', './broken'],
+				undeclared: [],
+				excluded: [],
+				targets: ['./index.mjs', './index.d.mts'],
+			}
+
+			expect(selectEntries([mainEntry], RUNTIME_CONDITIONS.module)).toStrictEqual([mainEntry])
+			expect(selectDrivers(mainEntry, 'module').length).toBeGreaterThan(0)
+			expect(selectUntypable([mainEntry, brokenEntry], installed)).toStrictEqual([brokenEntry])
+
+			writeConsumerProbe(stage, 'good.ts', ['@fixture/demo'])
+			const goodProject = writeProject(stage, 'good', BROWSER_DRIVER, ['./good.ts'])
+			expect(checkProject(stage, goodProject)).toStrictEqual([])
+
+			writeConsumerProbe(stage, 'absent.ts', [`@fixture/demo${ABSENT_SUBPATH}`])
+			const absentProject = writeProject(stage, 'absent', BROWSER_DRIVER, ['./absent.ts'])
+			expect(checkProject(stage, absentProject).length).toBeGreaterThan(0)
+
+			expect(driveRuntime(stage, '@fixture/demo', ESM_DRIVER)).toStrictEqual(['alpha'])
+			expect(
+				checkSurface(stage, {
+					entry: mainEntry,
+					extension: 'ts',
+					published: ['alpha'],
+					driver: BROWSER_DRIVER,
+				}),
+			).toStrictEqual([])
+			expect(
+				checkSurface(stage, {
+					entry: mainEntry,
+					extension: 'ts',
+					published: ['beta'],
+					driver: BROWSER_DRIVER,
+				}).length,
+			).toBeGreaterThan(0)
+			expect(checkDistributionResolutions(stage, RESOLUTIONS, FORMATS)).toStrictEqual({
+				reported: [],
+				silent: [],
+			})
+
+			const bundle = await bundleEntry(stage, mainEntry)
+			expect(existsSync(join(bundle, 'index.html'))).toBe(true)
+			expect(describeBrowser({})).toBe('the Chromium Playwright installed for itself')
+			expect(describeBrowser({ launchOptions: { channel: 'chrome' } })).toBe('the chrome channel')
+			expect(describeBrowser({ launchOptions: { executablePath: '/bin/chrome' } })).toBe(
+				'the executable at /bin/chrome',
+			)
+			expect(describeBrowser({ connectOptions: { wsEndpoint: 'ws://localhost:1234' } })).toBe(
+				'the browser server at ws://localhost:1234',
+			)
+
+			const browser = await launchBrowser(
+				resolveBrowser(resolvePinnedBrowser(), process.platform, process.env),
+			)
+			try {
+				expect(await readBrowserExports(browser, bundle)).toStrictEqual(['alpha'])
+			} finally {
+				await browser.close()
+			}
+		} finally {
+			scratch.destroy()
+		}
+	}, 30_000)
+
+	it('returns defined stages without skipping from requireStage', (context) => {
+		const stage = {
+			consumer: '/tmp/c',
+			installed: '/tmp/i',
+			archives: [],
+			entries: [],
+			subpaths: [],
+			undeclared: [],
+			excluded: [],
+			targets: [],
+		}
+		expect(requireStage(context, stage)).toBe(stage)
+	})
+
+	it('skips when requireStage receives an undefined stage', (context) => {
+		expect(requireStage(context, undefined)).toBeDefined()
+	})
+
+	it(
+		'stages the packed workspace through openStage and buildStage when npm answers',
+		{ timeout: 60_000 },
+		(context) => {
+			context.skip(
+				!existsSync(join(ROOT, 'dist', 'src', 'core', 'index.js')),
+				'Requires built dist/src output',
+			)
+			const openedScratch = mkdtempSync(join(tmpdir(), 'orkestrel-open-stage-'))
+			try {
+				const stage = openStage(openedScratch, false)
+				expect(stage === undefined || stage.entries.length > 0).toBe(true)
+			} finally {
+				rmSync(openedScratch, { force: true, recursive: true })
+			}
+
+			const builtScratch = mkdtempSync(join(tmpdir(), 'orkestrel-build-stage-'))
+			try {
+				const cache = join(builtScratch, 'cache')
+				mkdirSync(cache, { recursive: true })
+				context.skip(
+					runNpm(PING, builtScratch, cache).status !== 0,
+					'`npm ping` did not answer cleanly',
+				)
+				const built = buildStage(builtScratch)
+				expect(built.archives).toHaveLength(1)
+				expect(built.entries.length).toBeGreaterThan(0)
+			} finally {
+				rmSync(builtScratch, { force: true, recursive: true })
+			}
+		},
+	)
+})
+
+describe('server and progress fixture helpers', () => {
+	it('renders plugin configs and builds progress JSONL lines cleanly', () => {
+		const rendered = renderPluginConfig({
+			root: true,
+			projects: false,
+			listed: false,
+			named: true,
+			path: false,
+		})
+		expect(rendered).toContain('createProgressPlugin')
+		expect(rendered).toContain("outputFile: { json: 'report.json', progress: 'progress.jsonl' }")
+
+		const text = buildProgressText(PROGRESS_LIVE_EVENTS)
+		expect(text.endsWith('\n')).toBe(true)
+		expect(text.trimEnd().split('\n')).toHaveLength(PROGRESS_LIVE_EVENTS.length)
+	})
+
+	it(
+		'builds a server fixture and runs Vitest fixture helpers against real configs',
+		{ timeout: 60_000 },
+		async () => {
+			const scratch = await createServerFixture('setup-server-fixture-')
+			try {
+				const run = runVitestFixture(
+					scratch,
+					renderPluginConfig({
+						root: true,
+						projects: false,
+						listed: false,
+						named: true,
+						path: false,
+					}),
+					['--reporter=dot'],
+				)
+				expect(run.result.status).toBe(0)
+				expect(run.instances).toBe(1)
+			} finally {
+				scratch.destroy()
+			}
+
+			const nested = await recordProgressRun({
+				reporters: ['dot', 'json'],
+				named: false,
+				modules: { 'ok.test.js': PASSING_CASE_SOURCE },
+			})
+			expect(nested.progress).toBeUndefined()
+			expect(nested.report).toBeDefined()
+		},
+	)
 })

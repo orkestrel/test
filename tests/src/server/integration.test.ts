@@ -12,7 +12,7 @@ import {
 // Each case builds the server entry and spawns a Vitest process, which costs about half a second
 // alone and more under a full suite.
 describe('the progress plugin in a spawned Vitest run', { timeout: 30_000 }, () => {
-	it('createProgressPlugin keeps its reporter under command-line reporter flags', async ({
+	it('keeps the progress reporter from createProgressPlugin under command-line reporter flags', async ({
 		onTestFinished,
 	}) => {
 		const scratch = await createServerFixture('pin-')

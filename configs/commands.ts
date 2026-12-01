@@ -25,8 +25,12 @@ export const commands: Readonly<NonNullable<BrowserConfigOptions['commands']>> =
 	readCapture: async (context: BrowserCommandContext, path: string): Promise<string> => {
 		const normalized = normalizePath(path)
 		if (
-			!isFileLoadingAllowed(context.project.vite.config, normalized) &&
-			!isFileLoadingAllowed(context.project.vitest.vite.config, normalized)
+			!Object.values(context.project.vite.environments).some((environment) =>
+				isFileLoadingAllowed(environment.config, normalized),
+			) &&
+			!Object.values(context.project.vitest.vite.environments).some((environment) =>
+				isFileLoadingAllowed(environment.config, normalized),
+			)
 		) {
 			throw new Error(
 				`Access denied to "${path}". See Vite config documentation for "server.fs": https://vitejs.dev/config/server-options.html#server-fs-strict.`,

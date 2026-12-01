@@ -22,6 +22,7 @@ import { createCookieJar, createLoopback, createScratch } from '@src/server'
 import { describe, expect, it } from 'vitest'
 import {
 	CASE_SENSITIVE_FS,
+	closeListeningServer,
 	DIRECTORY_LINKS,
 	FILE_LINKS,
 	POSIX_MODE,
@@ -806,7 +807,7 @@ describe('createScratch', () => {
 			}
 		})
 
-		it('does nothing when the target does not exist', () => {
+		it('returns cleanly when the target does not exist', () => {
 			const scratch = createScratch({ files: { 'kept.txt': 'kept' } })
 			try {
 				expect(() => scratch.remove('missing')).not.toThrow()
@@ -934,7 +935,7 @@ describe('createScratch', () => {
 			}
 		})
 
-		it('destroy on an identically swapped directory also removes nothing', () => {
+		it('preserves an identically swapped directory during destroy', () => {
 			const scratch = createScratch()
 			const swapped = scratch.path
 			rmSync(swapped, { force: true, recursive: true })
@@ -1138,14 +1139,7 @@ describe('createLoopback', () => {
 			connection.destroy()
 			agent.destroy()
 			await loopback.destroy()
-			if (replacement.listening) {
-				await new Promise<void>((resolveClose, rejectClose) => {
-					replacement.close((error) => {
-						if (error === undefined) resolveClose()
-						else rejectClose(error)
-					})
-				})
-			}
+			await closeListeningServer(replacement)
 		}
 	})
 

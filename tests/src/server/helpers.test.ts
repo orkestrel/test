@@ -1,5 +1,6 @@
 import {
 	buildProgressText,
+	cleanupHeldProcess,
 	countSocketHandles,
 	overrideTemporaryDirectory,
 	probePermissionHold,
@@ -120,9 +121,7 @@ describe('loop clock', () => {
 		expect(spans).toHaveLength(50)
 		for (const span of spans) expect(span).toBeGreaterThanOrEqual(10 - TIMER_LEAD)
 		const minimum = Math.min(...spans)
-		if (minimum >= 10) {
-			context.skip(`No short timer in ${spans.length} samples; minimum ${minimum} ms`)
-		}
+		context.skip(minimum >= 10, `No short timer in ${spans.length} samples; minimum ${minimum} ms`)
 		expect(minimum).toBeLessThan(10)
 		expect(() => {
 			for (const span of spans) expect(span).toBeGreaterThanOrEqual(10)
@@ -438,9 +437,7 @@ describe('removeTree', () => {
 				removeTree(root)
 				expect(existsSync(root)).toBe(false)
 			} finally {
-				if (child.exitCode === null && child.signalCode === null) child.kill()
-				await once(child, 'exit').catch(() => {})
-				if (existsSync(root)) rmSync(root, { force: true, recursive: true })
+				await cleanupHeldProcess(child, root)
 			}
 		},
 	)
@@ -461,9 +458,7 @@ describe('removeTree', () => {
 				removeTree(root)
 				expect(existsSync(root)).toBe(false)
 			} finally {
-				if (child.exitCode === null && child.signalCode === null) child.kill()
-				await once(child, 'exit').catch(() => {})
-				if (existsSync(root)) rmSync(root, { force: true, recursive: true })
+				await cleanupHeldProcess(child, root)
 			}
 		},
 	)
@@ -1335,11 +1330,7 @@ describe('destroyScratch', () => {
 			} finally {
 				// The preceding release usually kills the child, and `exit` has then already been
 				// emitted; awaiting it again would wait for an event that never comes twice.
-				if (child.exitCode === null && child.signalCode === null) {
-					child.kill()
-					await once(child, 'exit').catch(() => {})
-				}
-				if (existsSync(scratch.path)) rmSync(scratch.path, { force: true, recursive: true })
+				await cleanupHeldProcess(child, scratch.path)
 			}
 		},
 		// Each refused attempt costs `removeTree`'s own second of retries, and this case needs three
@@ -1629,12 +1620,12 @@ describe('requestUpgrade', () => {
 })
 
 describe('host capability probes', () => {
-	for (const [name, probe] of HOST_PROBES) {
-		it(`${name} answers this host with a boolean`, () => {
+	describe.for(HOST_PROBES)('%s', ([, probe]) => {
+		it('answers this host with a boolean', () => {
 			expect(typeof probe()).toBe('boolean')
 		})
 
-		it(`${name} allocates below the host temporary directory and leaves nothing there`, () => {
+		it('allocates below the host temporary directory and leaves nothing there', () => {
 			const owned = createScratch({ prefix: 'orkestrel-test-residue-' })
 			// `os.tmpdir()` resolves against whichever temporary-directory variable its platform reads
 			// first, so pointing the whole set at an owned empty directory is what makes the residue
@@ -1654,7 +1645,7 @@ describe('host capability probes', () => {
 			}
 		})
 
-		it(`${name} raises a failure to allocate rather than reading it as a refusal`, () => {
+		it('raises a failure to allocate rather than reading it as a refusal', () => {
 			const owned = createScratch({ prefix: 'orkestrel-test-missing-tmpdir-' })
 			const missing = join(owned.path, 'absent')
 			// This is the control for the preceding residue case: with every temporary-directory
@@ -1673,9 +1664,9 @@ describe('host capability probes', () => {
 				owned.destroy()
 			}
 		})
-	}
+	})
 
-	it('supportsCase reads case folding, on a pair of names differing only by case', () => {
+	it('`supportsCase` reads case folding, on a pair of names differing only by case', () => {
 		const upper = 'Cased'
 		const lower = 'cased'
 		const owned = createScratch({ prefix: 'orkestrel-test-case-control-' })
@@ -1700,7 +1691,7 @@ describe('host capability probes', () => {
 		}
 	})
 
-	it('supportsMode reads whether a bit is stored, not whether it is enforced', () => {
+	it('`supportsMode` reads whether a bit is stored, not whether it is enforced', () => {
 		const parent = mkdtempSync(join(tmpdir(), 'orkestrel-test-mode-control-'))
 		try {
 			mkdirSync(join(parent, 'held'))
