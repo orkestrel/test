@@ -1533,11 +1533,12 @@ export function computeProgressSpans(events: readonly ProgressEvent[]): readonly
 							},
 						]
 			}
-			if (event.event !== 'span' || event.phase === 'start' || event.duration === undefined) {
+			if (event.event !== 'span' || event.duration === undefined) {
 				return []
 			}
 			const located = { project: event.project, module: event.module, duration: event.duration }
 			if (event.category === 'stage') {
+				if (event.phase === 'start') return []
 				return [
 					{
 						scope: 'stage',
@@ -1550,6 +1551,7 @@ export function computeProgressSpans(events: readonly ProgressEvent[]): readonly
 				]
 			}
 			if (event.category === 'harness') {
+				if (event.phase === 'start') return []
 				return [
 					{
 						scope: 'hook',
@@ -1580,13 +1582,15 @@ export function computeProgressSpans(events: readonly ProgressEvent[]): readonly
 			timed.filter((span) => span.scope === 'module'),
 			(span) => span.project ?? '',
 		),
-	].map(([project, modules]): ProgressSpan => ({
-		scope: 'project',
-		project,
-		module: undefined,
-		name: project,
-		duration: modules.reduce((total, span) => total + span.duration, 0),
-	}))
+	]
+		.map(([project, modules]): ProgressSpan => ({
+			scope: 'project',
+			project,
+			module: undefined,
+			name: project,
+			duration: modules.reduce((total, span) => total + span.duration, 0),
+		}))
+		.filter((span) => Number.isFinite(span.duration))
 	return [...timed, ...projects].toSorted((left, right) => {
 		const order = right.duration - left.duration
 		return order === 0 ? compareProgressSpans(left, right) : order

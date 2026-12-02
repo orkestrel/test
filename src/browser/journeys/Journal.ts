@@ -8,7 +8,7 @@ export class Journal implements JournalInterface {
 	readonly #sink: JournalSink | undefined
 	readonly #trace: boolean
 	#origin = 0
-	#lastTime = 0
+	#previous = 0
 	#phase: string | undefined = undefined
 	#state:
 		| { readonly phase: 'idle' }
@@ -36,7 +36,7 @@ export class Journal implements JournalInterface {
 		this.#output.length = 0
 		this.#phase = undefined
 		this.#origin = performance.now()
-		this.#lastTime = 0
+		this.#previous = 0
 		if (this.#state.phase !== 'active') {
 			const intercepted = {
 				debug: console.debug,
@@ -108,8 +108,8 @@ export class Journal implements JournalInterface {
 	record(action: string, trigger: string, result: string) {
 		if (this.#state.phase !== 'active') return
 		const time = Math.round(performance.now() - this.#origin)
-		const duration = Math.max(0, time - this.#lastTime)
-		this.#lastTime = time
+		const duration = Math.max(0, time - this.#previous)
+		this.#previous = time
 		const phase = this.#phase
 		this.#steps.push(
 			Object.freeze(

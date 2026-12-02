@@ -2745,6 +2745,32 @@ describe('computeProgressSpans', () => {
 			computeProgressSpans(PROGRESS_LIVE_EVENTS.filter((event) => event.event !== 'case')),
 		).toEqual([])
 	})
+
+	it('keeps journey steps recorded inside a phase named start', () => {
+		const spans = computeProgressSpans([
+			{
+				event: 'span',
+				category: 'journey',
+				label: 'click',
+				phase: 'start',
+				step: 'click Save',
+				duration: 25,
+				project: 'dom',
+				module: 'a.test.ts',
+				time: 5,
+				pid: 1,
+			},
+		])
+		expect(spans).toEqual([
+			{
+				scope: 'step',
+				project: 'dom',
+				module: 'a.test.ts',
+				name: 'start: click Save',
+				duration: 25,
+			},
+		])
+	})
 })
 
 describe('compareProgressSpans', () => {

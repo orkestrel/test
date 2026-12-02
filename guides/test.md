@@ -3809,7 +3809,8 @@ Each run also lists its finished spans in `spans`, slowest first: each `stage` s
 project's summed module time, each module, each finished `beforeAll` and `afterAll` hook, each case
 that reports a duration, and each journey step whose trace carries a `duration`. A `stage` span line
 from a process that wrote no `init` line, such as a lane runner, joins the run whose `init` line
-precedes it. This read renders one run's module spans and compares two runs span by span.
+precedes it, or the last run before any `init` line. This read renders one run's module spans and
+compares two runs span by span.
 
 ```ts
 import {
