@@ -132,6 +132,7 @@ await new GuideCommand({
 		waitForText,
 	} = await import('@src/core')
 	const {
+		computeHostBusy,
 		createCookieJar,
 		createLoopback,
 		createScratch,
@@ -139,6 +140,7 @@ await new GuideCommand({
 		executeNodeProbe,
 		executeNodeScript,
 		listMatrices,
+		readHostLoad,
 		readInventory,
 		readMatrices,
 		readMatrix,
@@ -1194,6 +1196,20 @@ await new GuideCommand({
 			const handle: ChildHandle = next
 			expect(handle.kill('SIGKILL')).toBe(true)
 			await terminateChild(next)
+		})
+
+		// guides/test.md → Patterns → "Read host load".
+		it('reads host load and computes the busy share between two readings', () => {
+			const before = readHostLoad()
+			expect(before.processors.length).toBeGreaterThan(0)
+			expect(before.free).toBeLessThanOrEqual(before.total)
+			expect(before.resident).toBeGreaterThan(0)
+
+			const after = readHostLoad()
+			const share = computeHostBusy(before, after)
+			expect(Number.isNaN(share) || (share >= 0 && share <= 1)).toBe(true)
+
+			expect(computeHostBusy(before, before)).toBeNaN()
 		})
 	})
 

@@ -13,6 +13,7 @@ import {
 } from '../../setupServer.js'
 import type { Duplex } from 'node:stream'
 import type {
+	HostLoad,
 	ProgressCancelEvent,
 	ProgressCaseEvent,
 	ProgressConsoleFilter,
@@ -52,6 +53,7 @@ import {
 import {
 	alignLoopClock,
 	chooseFiles,
+	computeHostBusy,
 	computeProgress,
 	computeProgressRun,
 	createLink,
@@ -77,6 +79,7 @@ import {
 	readCapture,
 	readErrorCode,
 	readFileSnapshot,
+	readHostLoad,
 	readIdentity,
 	readInventory,
 	readLoopClock,
@@ -2937,5 +2940,129 @@ describe('renderProgressSummary', () => {
 			unhandled: [],
 		})
 		expect(line).toBe('PASSED 3/3 (2 passed, 0 failed, 1 skipped) in 1m05s (overhead 2.5 ms)')
+	})
+})
+
+describe('readHostLoad', () => {
+	it('returns a frozen snapshot holding frozen processor pairs within their totals', () => {
+		const load = readHostLoad()
+		expect(Object.isFrozen(load)).toBe(true)
+		expect(Object.isFrozen(load.processors)).toBe(true)
+		expect(load.processors.length).toBeGreaterThan(0)
+		expect(load.processors.every((pair) => Object.isFrozen(pair))).toBe(true)
+		expect(load.processors.every(([busy, total]) => busy >= 0 && busy <= total)).toBe(true)
+	})
+
+	it('reports positive memory totals with free memory within the total', () => {
+		const load = readHostLoad()
+		expect(load.total).toBeGreaterThan(0)
+		expect(load.free).toBeGreaterThanOrEqual(0)
+		expect(load.free).toBeLessThanOrEqual(load.total)
+		expect(load.resident).toBeGreaterThan(0)
+	})
+})
+
+describe('computeHostBusy', () => {
+	const memory = { free: 0, total: 0, resident: 0 }
+
+	it('computes the exact busy share across several processors', () => {
+		const before: HostLoad = {
+			processors: [
+				[10, 100],
+				[0, 100],
+			],
+			...memory,
+		}
+		const after: HostLoad = {
+			processors: [
+				[40, 200],
+				[50, 200],
+			],
+			...memory,
+		}
+		expect(computeHostBusy(before, after)).toBe(0.4)
+	})
+
+	it('returns 0 when only idle time advances', () => {
+		const before: HostLoad = { processors: [[20, 100]], ...memory }
+		const after: HostLoad = { processors: [[20, 200]], ...memory }
+		expect(computeHostBusy(before, after)).toBe(0)
+	})
+
+	it('returns 1 when all elapsed time is busy', () => {
+		const before: HostLoad = { processors: [[20, 100]], ...memory }
+		const after: HostLoad = { processors: [[120, 200]], ...memory }
+		expect(computeHostBusy(before, after)).toBe(1)
+	})
+
+	it('returns NaN for identical readings', () => {
+		const reading: HostLoad = { processors: [[20, 100]], ...memory }
+		expect(computeHostBusy(reading, reading)).toBeNaN()
+	})
+
+	it('returns NaN when the total delta is negative', () => {
+		const before: HostLoad = { processors: [[20, 100]], ...memory }
+		const after: HostLoad = { processors: [[10, 50]], ...memory }
+		expect(computeHostBusy(before, after)).toBeNaN()
+	})
+
+	it('returns NaN for empty processor lists', () => {
+		const empty: HostLoad = { processors: [], ...memory }
+		expect(computeHostBusy(empty, empty)).toBeNaN()
+	})
+
+	it('ignores extra processors absent from the earlier reading', () => {
+		const before: HostLoad = { processors: [[10, 100]], ...memory }
+		const after: HostLoad = {
+			processors: [
+				[40, 200],
+				[500, 900],
+			],
+			...memory,
+		}
+		expect(computeHostBusy(before, after)).toBe(0.3)
+	})
+
+	it('clamps a negative busy delta to 0', () => {
+		const before: HostLoad = { processors: [[10, 100]], ...memory }
+		const after: HostLoad = { processors: [[5, 200]], ...memory }
+		expect(computeHostBusy(before, after)).toBe(0)
+	})
+
+	it('clamps a busy delta past the elapsed total to 1', () => {
+		const before: HostLoad = {
+			processors: [
+				[10, 100],
+				[0, 100],
+			],
+			...memory,
+		}
+		const after: HostLoad = {
+			processors: [
+				[200, 150],
+				[0, 160],
+			],
+			...memory,
+		}
+		expect(computeHostBusy(before, after)).toBe(1)
+	})
+
+	it('ignores extra processors missing from the later reading', () => {
+		const before: HostLoad = {
+			processors: [
+				[10, 100],
+				[0, 100],
+			],
+			...memory,
+		}
+		const after: HostLoad = { processors: [[40, 200]], ...memory }
+		expect(computeHostBusy(before, after)).toBe(0.3)
+	})
+
+	it('returns NaN or a share within zero and one across two real readings', () => {
+		const before = readHostLoad()
+		alignLoopClock()
+		const share = computeHostBusy(before, readHostLoad())
+		expect(Number.isNaN(share) || (share >= 0 && share <= 1)).toBe(true)
 	})
 })

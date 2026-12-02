@@ -6,6 +6,7 @@ import type { SerializedError, TestCase, TestModule, TestSuite } from 'vitest/no
 import type {
 	ChildHandle,
 	ChooserContext,
+	HostLoad,
 	InventoryOptions,
 	NodeScriptOptions,
 	NodeScriptResult,
@@ -47,7 +48,7 @@ import {
 } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { request as requestHTTP } from 'node:http'
-import { tmpdir } from 'node:os'
+import { cpus, freemem, tmpdir, totalmem } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
@@ -1995,4 +1996,55 @@ export async function terminateChild(child: ChildHandle, timeout = 5_000): Promi
 		clearTimeout(timer)
 		child.off('exit', exited.resolve)
 	}
+}
+
+/**
+ * Reads the host's load as each logical processor's busy and total milliseconds since boot, plus free, total, and this process's resident memory in bytes.
+ *
+ * @returns A frozen snapshot of the host's processor times and memory.
+ * @example
+ * ```ts
+ * import { readHostLoad } from '@orkestrel/test/server'
+ *
+ * const load = readHostLoad()
+ * load.processors.length > 0 // true
+ * ```
+ */
+export function readHostLoad(): HostLoad {
+	const processors = cpus().map(({ times }): readonly [number, number] => {
+		const total = times.user + times.nice + times.sys + times.idle + times.irq
+		return Object.freeze([total - times.idle, total])
+	})
+	return Object.freeze({
+		processors: Object.freeze(processors),
+		free: freemem(),
+		total: totalmem(),
+		resident: process.memoryUsage().rss,
+	})
+}
+
+/**
+ * Computes the share of processor time the host spent busy between two load readings.
+ *
+ * @param before - The earlier reading.
+ * @param after - The later reading.
+ * @returns The busy share from 0 to 1, or `NaN` when no processor time elapsed between the readings.
+ * @example
+ * ```ts
+ * import { computeHostBusy, readHostLoad } from '@orkestrel/test/server'
+ *
+ * const before = readHostLoad()
+ * const share = computeHostBusy(before, readHostLoad()) // a share in [0, 1], or NaN when no time elapsed
+ * ```
+ */
+export function computeHostBusy(before: HostLoad, after: HostLoad): number {
+	const busy = after.processors.reduce(
+		(sum, [spent], index) => sum + spent - (before.processors[index]?.[0] ?? spent),
+		0,
+	)
+	const total = after.processors.reduce(
+		(sum, [, all], index) => sum + all - (before.processors[index]?.[1] ?? all),
+		0,
+	)
+	return total > 0 ? Math.min(1, Math.max(0, busy / total)) : Number.NaN
 }
