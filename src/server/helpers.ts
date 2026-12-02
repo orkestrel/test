@@ -1316,6 +1316,7 @@ export function computeProgressRun(
 	const own = events.slice(begin)
 	const specifications = filterProgressEvents(own, 'start').flatMap((start) => start.specifications)
 	const collections = filterProgressEvents(own, 'collected')
+	const modules = filterProgressEvents(own, 'module')
 	const cases = filterProgressEvents(own, 'case')
 	const settled = cases.filter((entry) => entry.state !== 'pending')
 	const cancel = filterProgressEvents(own, 'cancel').at(0)
@@ -1325,12 +1326,16 @@ export function computeProgressRun(
 		...new Set([
 			...specifications.map((entry) => entry.project),
 			...collections.map((entry) => entry.project),
+			...modules.map((entry) => entry.project),
 			...cases.map((entry) => entry.project),
 		]),
 	]
 	const projects = names.map((name): ProgressProject => {
 		const results = cases.filter((entry) => entry.project === name)
 		const collected = collections.filter((entry) => entry.project === name)
+		const moduleErrors = modules
+			.filter((entry) => entry.project === name)
+			.reduce((total, entry) => total + (entry.errors?.length ?? 0), 0)
 		return {
 			name,
 			planned: collected.reduce((total, entry) => total + entry.planned, 0),
@@ -1338,7 +1343,8 @@ export function computeProgressRun(
 			passed: results.filter((entry) => entry.state === 'passed').length,
 			failed:
 				results.filter((entry) => entry.state === 'failed').length +
-				collected.filter((entry) => entry.errors.length > 0).length,
+				collected.filter((entry) => entry.errors.length > 0).length +
+				moduleErrors,
 			skipped: results.filter((entry) => entry.state === 'skipped').length,
 			pending: results.filter((entry) => entry.state === 'pending').length,
 			modules: specifications.filter((entry) => entry.project === name).length,
@@ -1355,14 +1361,29 @@ export function computeProgressRun(
 	const position = cancel === undefined ? -1 : own.indexOf(cancel)
 	const trigger = own.find((event) => event.event === 'case' && event.state === 'failed')
 	const failures = own
-		.flatMap((event, index) =>
-			(event.event === 'case' && event.state === 'failed') ||
-			(event.event === 'collected' && event.errors.length > 0)
-				? [{ event, index }]
-				: [],
+		.flatMap(
+			(
+				event,
+				index,
+			): ReadonlyArray<{
+				readonly event: Extract<ProgressEvent, { readonly event: 'case' | 'collected' | 'module' }>
+				readonly index: number
+				readonly error: ProgressError | undefined
+			}> => {
+				if (event.event === 'case' && event.state === 'failed') {
+					return [{ event, index, error: event.errors?.at(0) }]
+				}
+				if (event.event === 'collected' && event.errors.length > 0) {
+					return [{ event, index, error: event.errors.at(0) }]
+				}
+				if (event.event === 'module' && event.errors !== undefined && event.errors.length > 0) {
+					return event.errors.map((error) => ({ event, index, error }))
+				}
+				return []
+			},
 		)
-		.map(({ event, index }, order): ProgressFailure => {
-			// A collection failure carries no timing, so only its order against the cancel decides.
+		.map(({ event, index, error }, order): ProgressFailure => {
+			// A collection or hook failure carries no timing, so only its order against the cancel decides.
 			const ended =
 				event.event === 'case'
 					? (event.start ?? 0) + (event.duration ?? 0)
@@ -1385,7 +1406,7 @@ export function computeProgressRun(
 							  (index < position && ended <= cancel.wall)
 							? 'later'
 							: 'bail',
-				error: event.errors?.at(0),
+				error,
 			}
 		})
 	return {
@@ -1795,9 +1816,9 @@ export function renderProgressSummary(run: ProgressRun, options?: ProgressSummar
  * @param runs - The runs to render.
  * @returns One block per run: a summary line with done against planned cases, elapsed time, rate, and
  * estimate; a line per project; the running cases; the cancel; each failure labelled `FIRST`,
- * `AFTER-BAIL`, or `FAILED` under its module and case, or its module alone when the module failed to
- * collect, with its first message line and location; each unhandled error; and, after the end, the
- * reporter's overhead.
+ * `AFTER-BAIL`, or `FAILED` under its module and case, or its module alone for a collection or
+ * post-collection hook failure, with its first message line and location; each unhandled error; and,
+ * after the end, the reporter's overhead.
  *
  * @example
  * ```ts

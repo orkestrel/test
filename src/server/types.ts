@@ -436,6 +436,8 @@ export interface ProgressModuleEvent extends ProgressStamp {
 	readonly state: ProgressModuleState
 	/** Holds how long the module ran, in whole milliseconds. */
 	readonly duration: number
+	/** Lists each hook or suite error recorded after module collection. Absent when none occurred. */
+	readonly errors?: readonly ProgressError[]
 }
 
 /** Names why a run ended, mirroring Vitest's `TestRunEndReason`. */
@@ -548,7 +550,7 @@ export interface ProgressProject {
 	readonly done: number
 	/** Counts the cases that passed. */
 	readonly passed: number
-	/** Counts the cases that failed and the modules that failed to collect. */
+	/** Counts the cases that failed, the modules that failed to collect, and post-collection hook errors. */
 	readonly failed: number
 	/**
 	 * Counts the planned cases that reported a skip at run time. Under a bail, Vitest reports a skip
@@ -577,13 +579,13 @@ export interface ProgressCase {
 	readonly duration: number
 }
 
-/** Represents one failed case, or one module that failed to collect, in a progress reading. */
+/** Represents one failed case, module collection failure, or module/suite hook error in a progress reading. */
 export interface ProgressFailure {
 	/** Names the Vitest project. */
 	readonly project: string
 	/** Holds the module path relative to the run's root. */
 	readonly module: string
-	/** Holds the case's full name, or `undefined` for a module that failed to collect. */
+	/** Holds the case's full name, or `undefined` for a module collection or hook failure. */
 	readonly name: string | undefined
 	/** Holds the milliseconds since the reporter started at which the line was written. */
 	readonly time: number

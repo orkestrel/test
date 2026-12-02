@@ -61,6 +61,7 @@ export class ProgressReporter implements Reporter {
 	readonly #planned = new WeakSet<TestCase>()
 	readonly #cases = new Map<string, { readonly project: string; readonly module: string }>()
 	readonly #hooks = new WeakMap<TestSuite | TestModule, number>()
+	readonly #collectedErrors = new WeakMap<TestModule, number>()
 	#narrator: ProgressNarratorInterface | undefined = undefined
 	#state:
 		| { readonly phase: 'idle' }
@@ -147,12 +148,14 @@ export class ProgressReporter implements Reporter {
 				this.#planned.add(test)
 				this.#cases.set(test.id, { project, module: relativeModule })
 			}
+			const collectedErrors = module.errors()
+			this.#collectedErrors.set(module, collectedErrors.length)
 			this.#emit({
 				event: 'collected',
 				project,
 				module: relativeModule,
 				planned: planned.length,
-				errors: module.errors().map((error) => this.#error(error)),
+				errors: collectedErrors.map((error) => this.#error(error)),
 				...this.#stamp(),
 			})
 		})
@@ -325,12 +328,18 @@ export class ProgressReporter implements Reporter {
 
 	onTestModuleEnd(module: TestModule): void {
 		this.#measure(() => {
+			const prior = this.#collectedErrors.get(module) ?? 0
+			const hookErrors = [
+				...module.errors().slice(prior),
+				...[...module.children.allSuites()].flatMap((suite) => suite.errors()),
+			].map((error) => this.#error(error))
 			this.#emit({
 				event: 'module',
 				project: module.project.name,
 				module: this.#relative(module.moduleId),
 				state: module.state(),
 				duration: Math.round(module.diagnostic().duration),
+				...(hookErrors.length > 0 ? { errors: hookErrors } : {}),
 				...this.#stamp(),
 			})
 		})

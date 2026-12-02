@@ -2377,6 +2377,70 @@ describe('computeProgressRun', () => {
 			['fine.test.js', 'later'],
 		])
 	})
+
+	it("counts module hook errors in its project's failed tally and includes each in failures", () => {
+		const init: ProgressInitEvent = {
+			event: 'init',
+			version: 2,
+			wall: PROGRESS_WALL,
+			bail: 0,
+			time: 0,
+			pid: 3,
+		}
+		const run = computeProgressRun(
+			[
+				init,
+				{
+					event: 'start',
+					specifications: [{ project: 'unit', module: 'hook.test.ts' }],
+					time: 100,
+					pid: 3,
+				},
+				{
+					event: 'collected',
+					project: 'unit',
+					module: 'hook.test.ts',
+					planned: 1,
+					errors: [],
+					time: 200,
+					pid: 3,
+				},
+				{
+					event: 'module',
+					project: 'unit',
+					module: 'hook.test.ts',
+					state: 'failed',
+					duration: 25,
+					errors: [
+						{ message: 'Error: module beforeAll boom', location: 'hook.test.ts:2:9' },
+						{ message: 'Error: suite beforeAll boom', location: 'hook.test.ts:5:10' },
+					],
+					time: 300,
+					pid: 3,
+				},
+			],
+			0,
+		)
+		expect(run?.projects.map((project) => [project.name, project.failed])).toEqual([['unit', 2]])
+		expect(run?.failures).toEqual([
+			{
+				project: 'unit',
+				module: 'hook.test.ts',
+				name: undefined,
+				time: 300,
+				relation: 'first',
+				error: { message: 'Error: module beforeAll boom', location: 'hook.test.ts:2:9' },
+			},
+			{
+				project: 'unit',
+				module: 'hook.test.ts',
+				name: undefined,
+				time: 300,
+				relation: 'later',
+				error: { message: 'Error: suite beforeAll boom', location: 'hook.test.ts:5:10' },
+			},
+		])
+	})
 })
 
 describe('computeProgress', () => {

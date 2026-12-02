@@ -10,10 +10,13 @@ import {
 	renderProgress,
 } from '@src/server'
 import {
+	createServerFixture,
 	PROGRESS_BROKEN_MODULES,
 	PROGRESS_MODULES,
 	PROGRESS_PENDING_MODULES,
 	recordProgressRun,
+	renderPluginConfig,
+	runVitestFixture,
 } from '../../../setupServer.js'
 
 describe('ProgressReporter', () => {
@@ -198,7 +201,13 @@ describe('ProgressReporter', () => {
 			reporters: [new ProgressReporter()],
 			modules: PROGRESS_BROKEN_MODULES,
 		})
-		const [run] = computeProgress(extractProgressEvents(progress ?? ''), Date.now())
+		const events = extractProgressEvents(progress ?? '')
+		const [run] = computeProgress(events, Date.now())
+		expect(run?.projects[0]?.failed).toBe(2)
+		const brokenModule = filterProgressEvents(events, 'module').find(
+			(entry) => entry.module === 'broken.test.js',
+		)
+		expect(brokenModule?.errors).toBeUndefined()
 		expect(run?.failures.at(0)).toMatchObject({
 			module: 'broken.test.js',
 			relation: 'first',
@@ -426,4 +435,68 @@ describe('ProgressReporter', () => {
 			scratch.destroy()
 		}
 	})
+
+	it(
+		'reports module and suite beforeAll hook failures in stderr and module events under createProgressPlugin',
+		{ timeout: 60_000 },
+		async ({ onTestFinished }) => {
+			const scratch = await createServerFixture('hook-error-')
+			onTestFinished(() => scratch.destroy())
+			scratch.write(
+				'module-hook.test.js',
+				[
+					"import { beforeAll, expect, it } from 'vitest'",
+					"beforeAll(() => { throw new Error('module beforeAll boom') })",
+					"it('never reaches module case', () => { expect(1).toBe(1) })",
+					'',
+				].join('\n'),
+			)
+			scratch.write(
+				'suite-hook.test.js',
+				[
+					"import { beforeAll, describe, expect, it } from 'vitest'",
+					"describe('nested suite', () => {",
+					"\tbeforeAll(() => { throw new Error('suite beforeAll boom') })",
+					"\tit('never reaches suite case', () => { expect(1).toBe(1) })",
+					'})',
+					'',
+				].join('\n'),
+			)
+			const config = renderPluginConfig({
+				root: true,
+				projects: false,
+				listed: false,
+				named: false,
+				path: false,
+			})
+				.replace("['alpha', 'beta']", "['alpha']")
+				.replace(
+					"include: ['one.test.js']",
+					"include: ['module-hook.test.js', 'suite-hook.test.js']",
+				)
+			const run = runVitestFixture(scratch, config, ['--outputFile.progress=progress.jsonl'])
+			expect(run.result.status).toBe(1)
+			const events = extractProgressEvents(run.progress ?? '')
+			const moduleEvent = filterProgressEvents(events, 'module').find(
+				(entry) => entry.module === 'module-hook.test.js',
+			)
+			const suiteEvent = filterProgressEvents(events, 'module').find(
+				(entry) => entry.module === 'suite-hook.test.js',
+			)
+			expect(moduleEvent?.errors).toEqual([
+				expect.objectContaining({ message: 'Error: module beforeAll boom' }),
+			])
+			expect(suiteEvent?.errors).toEqual([
+				expect.objectContaining({ message: 'Error: suite beforeAll boom' }),
+			])
+			const [parsedRun] = computeProgress(events, Date.now())
+			expect(parsedRun?.projects[0]?.failed).toBe(2)
+			expect(parsedRun?.failures.map((failure) => failure.error?.message)).toEqual(
+				expect.arrayContaining(['Error: module beforeAll boom', 'Error: suite beforeAll boom']),
+			)
+			expect(run.result.stderr).toContain('Error: module beforeAll boom')
+			expect(run.result.stderr).toContain('Error: suite beforeAll boom')
+			expect(run.result.stderr).toContain('0 passed, 2 failed, 2 skipped')
+		},
+	)
 })

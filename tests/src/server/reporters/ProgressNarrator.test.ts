@@ -464,4 +464,61 @@ describe('ProgressNarrator', () => {
 			narrator.destroy()
 		}
 	})
+
+	it('narrates module hook errors, increments project and summary failed tallies, and formats failures', () => {
+		const chunks: string[] = []
+		const narrator = new ProgressNarrator({
+			mode: 'line',
+			heartbeat: 0,
+			stream: { write: (chunk) => chunks.push(chunk) > 0 },
+		})
+		try {
+			narrator.narrate({ event: 'init', version: 2, wall: 1_000, bail: 0, time: 0, pid: 1 })
+			narrator.narrate({
+				event: 'start',
+				specifications: [{ project: 'unit', module: 'hook.test.ts' }],
+				time: 5,
+				pid: 1,
+			})
+			narrator.narrate({
+				event: 'collected',
+				project: 'unit',
+				module: 'hook.test.ts',
+				planned: 1,
+				errors: [],
+				time: 10,
+				pid: 1,
+			})
+			narrator.narrate({
+				event: 'module',
+				project: 'unit',
+				module: 'hook.test.ts',
+				state: 'failed',
+				duration: 15,
+				errors: [
+					{ message: 'Error: module beforeAll boom', location: 'hook.test.ts:2:9' },
+					{ message: 'Error: suite beforeAll boom', location: 'hook.test.ts:5:10' },
+				],
+				time: 20,
+				pid: 1,
+			})
+			narrator.narrate({
+				event: 'end',
+				reason: 'failed',
+				overhead: 0.4,
+				unhandled: [],
+				time: 25,
+				pid: 1,
+			})
+			const output = chunks.join('')
+			expect(output).toContain('FIRST 0m00s  [unit] hook.test.ts')
+			expect(output).toContain('    Error: module beforeAll boom')
+			expect(output).toContain('FAILED 0m00s  [unit] hook.test.ts')
+			expect(output).toContain('    Error: suite beforeAll boom')
+			expect(output).toContain('[unit] 0/1 done: 0 passed, 2 failed, 0 skipped')
+			expect(output).toContain('FAILED 0/1 (0 passed, 2 failed, 0 skipped) in 0m00s')
+		} finally {
+			narrator.destroy()
+		}
+	})
 })

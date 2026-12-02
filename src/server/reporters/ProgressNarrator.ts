@@ -167,8 +167,28 @@ export class ProgressNarrator implements ProgressNarratorInterface {
 			return
 		}
 		if (event.event === 'module') {
+			const moduleErrors = event.errors ?? []
+			if (moduleErrors.length > 0) {
+				this.#failed += moduleErrors.length
+				for (const error of moduleErrors) {
+					const failure: ProgressFailure = {
+						project: event.project,
+						module: event.module,
+						name: undefined,
+						time: event.time,
+						relation: this.#classifyFailure(false),
+						error,
+					}
+					this.#failures = [...this.#failures, failure]
+					this.#writePermanent(`${renderProgressFailure(failure, { styled: this.#styled })}\n`)
+				}
+			}
 			const updated = this.#updateProject(event.project, (entry) => ({
 				...entry,
+				progress: {
+					...entry.progress,
+					failed: entry.progress.failed + moduleErrors.length,
+				},
 				finished: entry.finished + 1,
 			}))
 			if (updated.progress.modules > 0 && updated.finished === updated.progress.modules) {

@@ -85,15 +85,19 @@ export const isProgressEvent: Guard<ProgressEvent> = unionOf(
 		time: isNumber,
 		pid: isNumber,
 	}),
-	recordOf({
-		event: literalOf('module'),
-		project: isString,
-		module: isString,
-		state: literalOf('passed', 'failed', 'skipped', 'pending', 'queued'),
-		duration: isNumber,
-		time: isNumber,
-		pid: isNumber,
-	}),
+	recordOf(
+		{
+			event: literalOf('module'),
+			project: isString,
+			module: isString,
+			state: literalOf('passed', 'failed', 'skipped', 'pending', 'queued'),
+			duration: isNumber,
+			errors: arrayOf(isProgressError),
+			time: isNumber,
+			pid: isNumber,
+		},
+		['errors'],
+	),
 	recordOf({
 		event: literalOf('end'),
 		reason: literalOf('passed', 'interrupted', 'failed'),

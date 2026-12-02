@@ -155,5 +155,29 @@ describe('isProgressEvent', () => {
 				pid: 2,
 			}),
 		).toBe(false)
+		expect(
+			isProgressEvent({
+				event: 'module',
+				project: 'unit',
+				module: 'a.test.ts',
+				state: 'failed',
+				duration: 10,
+				errors: [{ message: 'Error: beforeAll boom', location: 'a.test.ts:2:9' }],
+				time: 11,
+				pid: 2,
+			}),
+		).toBe(true)
+		expect(
+			isProgressEvent({
+				event: 'module',
+				project: 'unit',
+				module: 'a.test.ts',
+				state: 'failed',
+				duration: 10,
+				errors: 'not-an-array',
+				time: 11,
+				pid: 2,
+			}),
+		).toBe(false)
 	})
 })
