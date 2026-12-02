@@ -12,6 +12,7 @@ import type {
 	NodeScriptResult,
 	ProgressConsoleFilter,
 	ProgressDisplayMode,
+	ProgressDrift,
 	ProgressError,
 	ProgressEvent,
 	ProgressFailure,
@@ -20,6 +21,9 @@ import type {
 	ProgressProject,
 	ProgressPulseOptions,
 	ProgressRun,
+	ProgressSpan,
+	ProgressSpanEvent,
+	ProgressSpanOptions,
 	ProgressStreamInterface,
 	ProgressSummaryOptions,
 	ScratchIdentity,
@@ -72,6 +76,8 @@ import {
 	PROGRESS_DIFF_LINES,
 	PROGRESS_LABELS,
 	PROGRESS_MESSAGE_LIMIT,
+	PROGRESS_SCOPES,
+	PROGRESS_SPAN_LIMIT,
 	PROGRESS_TRACE_PREFIX,
 	PROGRESS_VERSION,
 	REMOVE_TREE_MAX_ATTEMPTS,
@@ -1439,7 +1445,152 @@ export function computeProgressRun(
 		failures,
 		overhead: end?.overhead,
 		unhandled: end?.unhandled ?? [],
+		spans: computeProgressSpans(own),
 	}
+}
+
+/**
+ * Compares two spans or drift entries by scope, project, module, and name.
+ *
+ * @remarks Scopes compare in `PROGRESS_SCOPES` order. Project, module, and name compare by UTF-16
+ * code unit, an absent project or module as an empty string, so the order is the same under every
+ * host locale.
+ *
+ * @param left - The first span or drift entry.
+ * @param right - The second span or drift entry.
+ * @returns A negative number when `left` sorts first, a positive number when `right` sorts first,
+ * and `0` when both carry the same identity.
+ *
+ * @example
+ * ```ts
+ * import { compareProgressSpans } from '@orkestrel/test/server'
+ *
+ * compareProgressSpans(
+ * 	{ scope: 'module', project: 'unit', module: 'a.test.ts', name: 'a.test.ts', duration: 5 },
+ * 	{ scope: 'case', project: 'unit', module: 'a.test.ts', name: 'adds', duration: 9 },
+ * ) < 0 // true
+ * ```
+ */
+export function compareProgressSpans(
+	left: ProgressSpan | ProgressDrift,
+	right: ProgressSpan | ProgressDrift,
+): number {
+	const order = PROGRESS_SCOPES.indexOf(left.scope) - PROGRESS_SCOPES.indexOf(right.scope)
+	if (order !== 0) return order
+	const pairs: ReadonlyArray<readonly [string, string]> = [
+		[left.project ?? '', right.project ?? ''],
+		[left.module ?? '', right.module ?? ''],
+		[left.name, right.name],
+	]
+	const orders = pairs.map(([first, second]) => (first < second ? -1 : first > second ? 1 : 0))
+	return orders.find((value) => value !== 0) ?? 0
+}
+
+/**
+ * Computes every finished span a run's progress lines record, slowest first.
+ *
+ * @param events - The lines of one run, in file order.
+ * @returns One `stage` span per finished stage span line, one `project` span per project summing its
+ * finished modules, one `module` span per finished module, one `hook` span per finished harness
+ * span line, one `case` span per case result, and one `step` span per finished journey span line.
+ * A line opening a span (`phase: 'start'`) and a line whose duration is absent, negative, or not
+ * finite yield no span. Ties on duration sort by `compareProgressSpans`.
+ *
+ * @example
+ * ```ts
+ * import { computeProgressSpans } from '@orkestrel/test/server'
+ *
+ * computeProgressSpans([
+ * 	{ event: 'module', project: 'unit', module: 'a.test.ts', state: 'passed', duration: 40, time: 50, pid: 7 },
+ * ]).map((span) => `${span.scope} ${span.name} ${span.duration}`)
+ * // ['project unit 40', 'module a.test.ts 40']
+ * ```
+ */
+export function computeProgressSpans(events: readonly ProgressEvent[]): readonly ProgressSpan[] {
+	const timed = events
+		.flatMap((event): readonly ProgressSpan[] => {
+			if (event.event === 'module') {
+				return [
+					{
+						scope: 'module',
+						project: event.project,
+						module: event.module,
+						name: event.module,
+						duration: event.duration,
+					},
+				]
+			}
+			if (event.event === 'case') {
+				return event.duration === undefined
+					? []
+					: [
+							{
+								scope: 'case',
+								project: event.project,
+								module: event.module,
+								name: event.name,
+								duration: event.duration,
+							},
+						]
+			}
+			if (event.event !== 'span' || event.phase === 'start' || event.duration === undefined) {
+				return []
+			}
+			const located = { project: event.project, module: event.module, duration: event.duration }
+			if (event.category === 'stage') {
+				return [
+					{
+						scope: 'stage',
+						...located,
+						name:
+							event.detail === undefined || event.detail === ''
+								? event.label
+								: `${event.label} (${event.detail})`,
+					},
+				]
+			}
+			if (event.category === 'harness') {
+				return [
+					{
+						scope: 'hook',
+						...located,
+						name:
+							event.detail === undefined || event.detail === '' || event.detail === event.module
+								? event.label
+								: `${event.label}: ${event.detail}`,
+					},
+				]
+			}
+			if (event.category === 'journey') {
+				const step = event.step ?? event.label
+				return [
+					{
+						scope: 'step',
+						...located,
+						name:
+							event.phase === undefined || event.phase === '' ? step : `${event.phase}: ${step}`,
+					},
+				]
+			}
+			return []
+		})
+		.filter((span) => Number.isFinite(span.duration) && span.duration >= 0)
+	const projects = [
+		...Map.groupBy(
+			timed.filter((span) => span.scope === 'module'),
+			(span) => span.project ?? '',
+		),
+	].map(([project, modules]): ProgressSpan => ({
+		scope: 'project',
+		project,
+		module: undefined,
+		name: project,
+		duration: modules.reduce((total, span) => total + span.duration, 0),
+	}))
+	return [...timed, ...projects].toSorted((left, right) => {
+		const order = right.duration - left.duration
+		return order === 0 ? compareProgressSpans(left, right) : order
+	})
 }
 
 /**
@@ -1449,6 +1600,10 @@ export function computeProgressRun(
  * @param now - The wall-clock time of the reading, in milliseconds since the Unix epoch.
  * @returns One run per process id in first-seen order, each computed by `computeProgressRun` from
  * that process's lines alone. A process whose lines no `init` line opens contributes no run.
+ * @remarks A `stage` span line whose process wrote no `init` line, such as a lane runner's, joins the
+ * run whose `init` line most closely precedes it, or the last run when no `init` line precedes it.
+ * It adds a span to that run and changes none of its other fields. A file with no `init` line
+ * yields no run.
  *
  * @example
  * ```ts
@@ -1467,13 +1622,95 @@ export function computeProgress(
 	events: readonly ProgressEvent[],
 	now: number,
 ): readonly ProgressRun[] {
+	const inits = events.flatMap((event, index) =>
+		event.event === 'init' ? [{ pid: event.pid, index }] : [],
+	)
+	const last = inits.at(-1)
+	if (last === undefined) return []
+	const owners = new Set(inits.map((init) => init.pid))
+	const orphans = events.flatMap((event, index): readonly ProgressSpanEvent[] =>
+		event.event === 'span' && event.category === 'stage' && !owners.has(event.pid)
+			? [{ ...event, pid: (inits.findLast((init) => init.index < index) ?? last).pid }]
+			: [],
+	)
 	return [...new Set(events.map((event) => event.pid))].flatMap((pid) => {
 		const run = computeProgressRun(
-			events.filter((event) => event.pid === pid),
+			[
+				...events.filter((event) => event.pid === pid),
+				...orphans.filter((event) => event.pid === pid),
+			],
 			now,
 		)
 		return run === undefined ? [] : [run]
 	})
+}
+
+/**
+ * Computes how each span identity's summed duration moved between two span lists.
+ *
+ * @param before - The earlier run's spans.
+ * @param after - The later run's spans.
+ * @returns One entry per identity (scope, project, module, and name) present in either list, its
+ * durations summed within each list. An identity absent from one list carries `undefined` on that
+ * side and no `delta` or `ratio`; an identity whose earlier duration is `0` carries no `ratio`.
+ * Entries sort by `delta`, else by the later duration, else by the negated earlier duration,
+ * largest first; ties sort by `compareProgressSpans`.
+ *
+ * @example
+ * ```ts
+ * import { computeProgressDrift } from '@orkestrel/test/server'
+ *
+ * computeProgressDrift(
+ * 	[{ scope: 'case', project: 'unit', module: 'a.test.ts', name: 'adds', duration: 20 }],
+ * 	[{ scope: 'case', project: 'unit', module: 'a.test.ts', name: 'adds', duration: 50 }],
+ * ).map((entry) => [entry.delta, entry.ratio]) // [[30, 2.5]]
+ * ```
+ */
+export function computeProgressDrift(
+	before: readonly ProgressSpan[],
+	after: readonly ProgressSpan[],
+): readonly ProgressDrift[] {
+	const groups = Map.groupBy(
+		[
+			...before.map((span) => ({ span, later: false })),
+			...after.map((span) => ({ span, later: true })),
+		],
+		({ span }) => JSON.stringify([span.scope, span.project ?? '', span.module ?? '', span.name]),
+	)
+	return [...groups.values()]
+		.flatMap((entries): readonly ProgressDrift[] => {
+			const identity = entries.at(0)?.span
+			if (identity === undefined) return []
+			const earlier = entries.filter((entry) => !entry.later)
+			const later = entries.filter((entry) => entry.later)
+			const first =
+				earlier.length === 0
+					? undefined
+					: earlier.reduce((total, entry) => total + entry.span.duration, 0)
+			const second =
+				later.length === 0
+					? undefined
+					: later.reduce((total, entry) => total + entry.span.duration, 0)
+			return [
+				{
+					scope: identity.scope,
+					project: identity.project,
+					module: identity.module,
+					name: identity.name,
+					before: first,
+					after: second,
+					delta: first !== undefined && second !== undefined ? second - first : undefined,
+					ratio:
+						first !== undefined && second !== undefined && first > 0 ? second / first : undefined,
+				},
+			]
+		})
+		.toSorted((left, right) => {
+			const order =
+				(right.delta ?? right.after ?? -(right.before ?? 0)) -
+				(left.delta ?? left.after ?? -(left.before ?? 0))
+			return order === 0 ? compareProgressSpans(left, right) : order
+		})
 }
 
 /**
@@ -1792,6 +2029,7 @@ export function renderProgressPulse(
  * 	failures: [],
  * 	overhead: 1.5,
  * 	unhandled: [],
+ * 	spans: [],
  * })
  * ```
  */
@@ -1865,6 +2103,175 @@ export function renderProgress(runs: readonly ProgressRun[]): string {
 			].join('\n')
 		})
 		.join('\n')
+}
+
+/**
+ * Filters spans or drift entries to the scopes an options object names.
+ *
+ * @param entries - The spans or drift entries to filter.
+ * @param options - The options whose `scopes` list keeps entries. Default: every scope.
+ * @returns The entries whose `scope` the options list, in order.
+ *
+ * @example
+ * ```ts
+ * import { filterProgressScopes } from '@orkestrel/test/server'
+ *
+ * filterProgressScopes(
+ * 	[
+ * 		{ scope: 'module', project: 'unit', module: 'a.test.ts', name: 'a.test.ts', duration: 5 },
+ * 		{ scope: 'case', project: 'unit', module: 'a.test.ts', name: 'adds', duration: 4 },
+ * 	],
+ * 	{ scopes: ['case'] },
+ * ).length // 1
+ * ```
+ */
+export function filterProgressScopes<TEntry extends ProgressSpan | ProgressDrift>(
+	entries: readonly TEntry[],
+	options?: ProgressSpanOptions,
+): readonly TEntry[] {
+	const scopes = options?.scopes
+	return scopes === undefined
+		? [...entries]
+		: entries.filter((entry) => scopes.includes(entry.scope))
+}
+
+/**
+ * Resolves how many span or drift entries a rendering shows.
+ *
+ * @param options - The options whose `limit` caps the entries.
+ * @returns `PROGRESS_SPAN_LIMIT` when `limit` is absent or not finite, otherwise `limit` rounded down
+ * and raised to `0`.
+ *
+ * @example
+ * ```ts
+ * import { resolveProgressLimit } from '@orkestrel/test/server'
+ *
+ * resolveProgressLimit() // 20
+ * resolveProgressLimit({ limit: 2.7 }) // 2
+ * resolveProgressLimit({ limit: -3 }) // 0
+ * ```
+ */
+export function resolveProgressLimit(options?: ProgressSpanOptions): number {
+	const limit = options?.limit
+	return limit === undefined || !Number.isFinite(limit)
+		? PROGRESS_SPAN_LIMIT
+		: Math.max(0, Math.floor(limit))
+}
+
+/**
+ * Renders the redacted project, module, and name of a span or drift entry.
+ *
+ * @param entry - The span or drift entry.
+ * @returns `[project] module :: name`, omitting the project tag when the project is unknown and the
+ * module when it is unknown or the entry is a `module` span, with secrets redacted and line breaks
+ * replaced by spaces.
+ *
+ * @example
+ * ```ts
+ * import { renderProgressIdentity } from '@orkestrel/test/server'
+ *
+ * renderProgressIdentity({
+ * 	scope: 'case',
+ * 	project: 'unit',
+ * 	module: 'a.test.ts',
+ * 	name: 'adds',
+ * 	duration: 4,
+ * }) // '[unit] a.test.ts :: adds'
+ * ```
+ */
+export function renderProgressIdentity(entry: ProgressSpan | ProgressDrift): string {
+	const project =
+		entry.project === undefined
+			? ''
+			: `[${redactProgressText(entry.project).replaceAll(/\n+/gu, ' ')}] `
+	const module =
+		entry.module === undefined || entry.scope === 'module'
+			? ''
+			: `${redactProgressText(entry.module).replaceAll(/\n+/gu, ' ')} :: `
+	return `${project}${module}${redactProgressText(entry.name).replaceAll(/\n+/gu, ' ')}`
+}
+
+/**
+ * Renders each run's finished spans with each span's share of the run's elapsed time.
+ *
+ * @param runs - The runs whose spans to render.
+ * @param options - The scopes to keep and the entries to show per run. Default: every scope and
+ * `PROGRESS_SPAN_LIMIT` entries.
+ * @returns One block per run: a header naming the run, its state, its elapsed milliseconds, and the
+ * shown against the kept span count, then one line per shown span, or `(no spans)` when none shows.
+ *
+ * @example
+ * ```ts
+ * import { readProgress, renderProgressSpans } from '@orkestrel/test/server'
+ *
+ * renderProgressSpans(readProgress('tmp/runs/journey.progress.jsonl'), { scopes: ['module'], limit: 5 })
+ * // 'run 37252 passed elapsed=51000ms spans=5/42\n  module 9000ms (17.6%) [unit] tests/a.test.ts\n…'
+ * ```
+ */
+export function renderProgressSpans(
+	runs: readonly ProgressRun[],
+	options?: ProgressSpanOptions,
+): string {
+	const limit = resolveProgressLimit(options)
+	return runs
+		.map((run) => {
+			const filtered = filterProgressScopes(run.spans, options)
+			const shown = filtered.slice(0, limit)
+			return [
+				`run ${run.pid} ${run.state} elapsed=${run.elapsed}ms spans=${shown.length}/${filtered.length}`,
+				...(shown.length === 0
+					? ['  (no spans)']
+					: shown.map(
+							(span) =>
+								`  ${span.scope} ${span.duration}ms (${run.elapsed > 0 ? `${((span.duration / run.elapsed) * 100).toFixed(1)}%` : '-'}) ${renderProgressIdentity(span)}`,
+						)),
+			].join('\n')
+		})
+		.join('\n')
+}
+
+/**
+ * Renders drift entries with both durations, their difference, and their ratio.
+ *
+ * @param entries - The drift entries, in the order to render.
+ * @param options - The scopes to keep and the entries to show. Default: every scope and
+ * `PROGRESS_SPAN_LIMIT` entries.
+ * @returns A header with the shown against the kept entry count, then one line per shown entry, or
+ * `(no spans)` when none shows. An absent side, difference, or ratio renders as `-`.
+ *
+ * @example
+ * ```ts
+ * import { renderProgressDrift } from '@orkestrel/test/server'
+ *
+ * renderProgressDrift([
+ * 	{
+ * 		scope: 'case',
+ * 		project: 'unit',
+ * 		module: 'a.test.ts',
+ * 		name: 'adds',
+ * 		before: 20,
+ * 		after: 50,
+ * 		delta: 30,
+ * 		ratio: 2.5,
+ * 	},
+ * ]) // 'drift 1/1\n  case 20ms -> 50ms (+30ms, 2.50x) [unit] a.test.ts :: adds'
+ * ```
+ */
+export function renderProgressDrift(
+	entries: readonly ProgressDrift[],
+	options?: ProgressSpanOptions,
+): string {
+	const filtered = filterProgressScopes(entries, options)
+	const shown = filtered.slice(0, resolveProgressLimit(options))
+	return [
+		`drift ${shown.length}/${filtered.length}`,
+		...(shown.length === 0
+			? ['  (no spans)']
+			: shown.map(
+					(entry) =>
+						`  ${entry.scope} ${entry.before === undefined ? '-' : `${entry.before}ms`} -> ${entry.after === undefined ? '-' : `${entry.after}ms`} (${entry.delta === undefined ? '-' : `${entry.delta >= 0 ? '+' : ''}${entry.delta}ms`}, ${entry.ratio === undefined ? '-' : `${entry.ratio.toFixed(2)}x`}) ${renderProgressIdentity(entry)}`,
+				)),
+	].join('\n')
 }
 
 /**

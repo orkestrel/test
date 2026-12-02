@@ -65,6 +65,37 @@ describe('isProgressEvent', () => {
 		expect(isProgressEvent([])).toBe(false)
 	})
 
+	it('accepts a stage span with or without its optional duration and detail', () => {
+		expect(
+			isProgressEvent({
+				event: 'span',
+				category: 'stage',
+				label: 'typecheck',
+				phase: 'end',
+				duration: 900,
+				detail: 'src',
+				time: 10,
+				pid: 2,
+			}),
+		).toBe(true)
+		expect(
+			isProgressEvent({ event: 'span', category: 'stage', label: 'typecheck', time: 10, pid: 2 }),
+		).toBe(true)
+		expect(
+			isProgressEvent({
+				event: 'span',
+				category: 'stage',
+				label: 'typecheck',
+				duration: '900',
+				time: 10,
+				pid: 2,
+			}),
+		).toBe(false)
+		expect(
+			isProgressEvent({ event: 'span', category: 'stages', label: 'typecheck', time: 10, pid: 2 }),
+		).toBe(false)
+	})
+
 	it('accepts a case line without its optional duration, start, and errors', () => {
 		expect(
 			isProgressEvent({

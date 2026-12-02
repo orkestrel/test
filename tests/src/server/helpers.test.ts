@@ -17,8 +17,12 @@ import type {
 	ProgressCancelEvent,
 	ProgressCaseEvent,
 	ProgressConsoleFilter,
+	ProgressDrift,
 	ProgressEndEvent,
 	ProgressInitEvent,
+	ProgressRun,
+	ProgressSpan,
+	ProgressSpanEvent,
 } from '@src/server'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -54,9 +58,12 @@ import {
 import {
 	alignLoopClock,
 	chooseFiles,
+	compareProgressSpans,
 	computeHostBusy,
 	computeProgress,
+	computeProgressDrift,
 	computeProgressRun,
+	computeProgressSpans,
 	createLink,
 	createLoopback,
 	createScratch,
@@ -67,6 +74,7 @@ import {
 	extractProgressEvents,
 	filterProgressConsole,
 	filterProgressEvents,
+	filterProgressScopes,
 	hasScratchPath,
 	installProgressConsole,
 	isExcluded,
@@ -88,13 +96,18 @@ import {
 	redactProgressText,
 	removeTree,
 	renderDuration,
+	PROGRESS_SPAN_LIMIT,
 	renderProgress,
+	renderProgressDrift,
 	renderProgressFailure,
+	renderProgressIdentity,
 	renderProgressPulse,
+	renderProgressSpans,
 	renderProgressSummary,
 	requestUpgrade,
 	requireContained,
 	resolveContained,
+	resolveProgressLimit,
 	wrapProgressConsole,
 	resolveProgressMode,
 	supportsCase,
@@ -2484,6 +2497,325 @@ describe('computeProgress', () => {
 		])
 		expect(runs.at(1)?.running).toEqual([{ project: 'light', name: 'closes', duration: 690 }])
 	})
+
+	it('attaches a stage span with no init line to the preceding run, or the last run before any init', () => {
+		const build: ProgressSpanEvent = {
+			event: 'span',
+			category: 'stage',
+			label: 'build',
+			phase: 'end',
+			duration: 400,
+			time: 5,
+			pid: 99,
+		}
+		const lint: ProgressSpanEvent = { ...build, label: 'lint', duration: 300, time: 20 }
+		const first: ProgressInitEvent = {
+			event: 'init',
+			version: 2,
+			wall: PROGRESS_WALL,
+			bail: 0,
+			time: 0,
+			pid: 1,
+		}
+		const second: ProgressInitEvent = { ...first, pid: 2 }
+		const ends: readonly ProgressEndEvent[] = [
+			{ event: 'end', reason: 'passed', overhead: 0, unhandled: [], time: 1_000, pid: 1 },
+			{ event: 'end', reason: 'passed', overhead: 0, unhandled: [], time: 2_000, pid: 2 },
+		]
+		const owned = [first, second, ...ends]
+		const runs = computeProgress([build, first, lint, second, ...ends], 0)
+		expect(runs.map((run) => [run.pid, run.elapsed, run.spans])).toEqual([
+			[
+				1,
+				1_000,
+				[{ scope: 'stage', project: undefined, module: undefined, name: 'lint', duration: 300 }],
+			],
+			[
+				2,
+				2_000,
+				[{ scope: 'stage', project: undefined, module: undefined, name: 'build', duration: 400 }],
+			],
+		])
+		expect(runs.map((run) => ({ ...run, spans: [] }))).toEqual(computeProgress(owned, 0))
+		expect(build.pid).toBe(99)
+	})
+
+	it('returns no run from stage spans when no init line exists', () => {
+		const orphan: ProgressSpanEvent = {
+			event: 'span',
+			category: 'stage',
+			label: 'build',
+			phase: 'end',
+			duration: 400,
+			time: 5,
+			pid: 99,
+		}
+		expect(computeProgress([orphan], 0)).toEqual([])
+	})
+})
+
+describe('computeProgressSpans', () => {
+	it('derives every scope from finished lines, slowest first, with coarse scopes first on ties', () => {
+		const stamp = { time: 1, pid: 1 }
+		const spans = computeProgressSpans([
+			{ event: 'init', version: 2, wall: PROGRESS_WALL, bail: 0, ...stamp },
+			{
+				event: 'span',
+				category: 'stage',
+				label: 'typecheck',
+				phase: 'end',
+				duration: 900,
+				detail: 'src',
+				...stamp,
+			},
+			{
+				event: 'span',
+				category: 'stage',
+				label: 'typecheck',
+				phase: 'start',
+				duration: 5,
+				...stamp,
+			},
+			{
+				event: 'module',
+				project: 'unit',
+				module: 'a.test.ts',
+				state: 'passed',
+				duration: 300,
+				...stamp,
+			},
+			{
+				event: 'module',
+				project: 'unit',
+				module: 'b.test.ts',
+				state: 'passed',
+				duration: 200,
+				...stamp,
+			},
+			{
+				event: 'module',
+				project: 'dom',
+				module: 'c.test.ts',
+				state: 'passed',
+				duration: 100,
+				...stamp,
+			},
+			{
+				event: 'module',
+				project: 'dom',
+				module: 'd.test.ts',
+				state: 'failed',
+				duration: -1,
+				...stamp,
+			},
+			{
+				event: 'module',
+				project: 'dom',
+				module: 'e.test.ts',
+				state: 'failed',
+				duration: Number.NaN,
+				...stamp,
+			},
+			{
+				event: 'span',
+				category: 'harness',
+				label: 'beforeAll',
+				phase: 'end',
+				duration: 150,
+				detail: 'a.test.ts',
+				project: 'unit',
+				module: 'a.test.ts',
+				...stamp,
+			},
+			{
+				event: 'span',
+				category: 'harness',
+				label: 'afterAll',
+				phase: 'end',
+				duration: 60,
+				detail: 'saves forms',
+				project: 'unit',
+				module: 'a.test.ts',
+				...stamp,
+			},
+			{
+				event: 'span',
+				category: 'harness',
+				label: 'beforeAll',
+				phase: 'start',
+				duration: 0,
+				project: 'unit',
+				module: 'a.test.ts',
+				...stamp,
+			},
+			{
+				event: 'case',
+				project: 'unit',
+				module: 'a.test.ts',
+				id: 'a0',
+				name: 'adds',
+				state: 'passed',
+				duration: 120,
+				...stamp,
+			},
+			{
+				event: 'case',
+				project: 'unit',
+				module: 'a.test.ts',
+				id: 'a1',
+				name: 'skips',
+				state: 'skipped',
+				...stamp,
+			},
+			{
+				event: 'case',
+				project: 'unit',
+				module: 'a.test.ts',
+				id: 'a2',
+				name: 'hangs',
+				state: 'failed',
+				duration: Number.POSITIVE_INFINITY,
+				...stamp,
+			},
+			{
+				event: 'case',
+				project: 'unit',
+				module: 'b.test.ts',
+				id: 'b0',
+				name: 'alpha',
+				state: 'passed',
+				duration: 10,
+				...stamp,
+			},
+			{
+				event: 'case',
+				project: 'unit',
+				module: 'b.test.ts',
+				id: 'b1',
+				name: 'Zeta',
+				state: 'passed',
+				duration: 10,
+				...stamp,
+			},
+			{
+				event: 'span',
+				category: 'journey',
+				label: 'click',
+				phase: 'checkout',
+				step: 'click Save',
+				duration: 60,
+				project: 'unit',
+				module: 'a.test.ts',
+				...stamp,
+			},
+			{
+				event: 'span',
+				category: 'journey',
+				label: 'type',
+				duration: 40,
+				project: 'unit',
+				module: 'a.test.ts',
+				...stamp,
+			},
+			{ event: 'span', category: 'journey', label: 'start', ...stamp },
+			{ event: 'span', category: 'annotation', label: 'note', duration: 500, ...stamp },
+		])
+		expect(
+			spans.map((span) => [span.scope, span.project, span.module, span.name, span.duration]),
+		).toEqual([
+			['stage', undefined, undefined, 'typecheck (src)', 900],
+			['project', 'unit', undefined, 'unit', 500],
+			['module', 'unit', 'a.test.ts', 'a.test.ts', 300],
+			['module', 'unit', 'b.test.ts', 'b.test.ts', 200],
+			['hook', 'unit', 'a.test.ts', 'beforeAll', 150],
+			['case', 'unit', 'a.test.ts', 'adds', 120],
+			['project', 'dom', undefined, 'dom', 100],
+			['module', 'dom', 'c.test.ts', 'c.test.ts', 100],
+			['hook', 'unit', 'a.test.ts', 'afterAll: saves forms', 60],
+			['step', 'unit', 'a.test.ts', 'checkout: click Save', 60],
+			['step', 'unit', 'a.test.ts', 'type', 40],
+			['case', 'unit', 'b.test.ts', 'Zeta', 10],
+			['case', 'unit', 'b.test.ts', 'alpha', 10],
+		])
+	})
+
+	it('returns no span from lines that carry no finished duration', () => {
+		expect(computeProgressSpans([])).toEqual([])
+		expect(
+			computeProgressSpans(PROGRESS_LIVE_EVENTS.filter((event) => event.event !== 'case')),
+		).toEqual([])
+	})
+})
+
+describe('compareProgressSpans', () => {
+	it('orders by scope, then project, module, and name by code unit', () => {
+		const base: ProgressSpan = {
+			scope: 'case',
+			project: 'unit',
+			module: 'a.test.ts',
+			name: 'adds',
+			duration: 1,
+		}
+		const zeta: ProgressSpan = { ...base, name: 'Zeta' }
+		expect(compareProgressSpans(base, { ...base, scope: 'module' })).toBeGreaterThan(0)
+		expect(compareProgressSpans(base, { ...base, project: undefined })).toBeGreaterThan(0)
+		expect(compareProgressSpans(base, { ...base, module: 'b.test.ts' })).toBeLessThan(0)
+		expect(compareProgressSpans(zeta, { ...base, name: 'alpha' })).toBeLessThan(0)
+		expect(compareProgressSpans(base, { ...base, duration: 99 })).toBe(0)
+	})
+})
+
+describe('computeProgressDrift', () => {
+	it('sums each identity per side and sorts by delta, added, then removed', () => {
+		const located = { project: 'unit', module: 'a.test.ts' }
+		const drift = computeProgressDrift(
+			[
+				{ scope: 'case', ...located, name: 'adds', duration: 20 },
+				{ scope: 'case', ...located, name: 'adds', duration: 30 },
+				{ scope: 'module', ...located, name: 'a.test.ts', duration: 100 },
+				{ scope: 'step', ...located, name: 'gone', duration: 15 },
+				{ scope: 'case', ...located, name: 'zero', duration: 0 },
+			],
+			[
+				{ scope: 'case', ...located, name: 'adds', duration: 80 },
+				{ scope: 'module', ...located, name: 'a.test.ts', duration: 90 },
+				{ scope: 'case', ...located, name: 'fresh', duration: 70 },
+				{ scope: 'module', project: 'unit', module: 'b.test.ts', name: 'b.test.ts', duration: 30 },
+				{ scope: 'case', ...located, name: 'zero', duration: 5 },
+			],
+		)
+		expect(
+			drift.map((entry) => [
+				entry.scope,
+				entry.name,
+				entry.before,
+				entry.after,
+				entry.delta,
+				entry.ratio,
+			]),
+		).toEqual([
+			['case', 'fresh', undefined, 70, undefined, undefined],
+			['module', 'b.test.ts', undefined, 30, undefined, undefined],
+			['case', 'adds', 50, 80, 30, 1.6],
+			['case', 'zero', 0, 5, 5, undefined],
+			['module', 'a.test.ts', 100, 90, -10, 0.9],
+			['step', 'gone', 15, undefined, undefined, undefined],
+		])
+		expect(drift.at(0)).toEqual({
+			scope: 'case',
+			project: 'unit',
+			module: 'a.test.ts',
+			name: 'fresh',
+			before: undefined,
+			after: 70,
+			delta: undefined,
+			ratio: undefined,
+		})
+	})
+
+	it('returns no entry for two empty lists', () => {
+		expect(computeProgressDrift([], [])).toEqual([])
+	})
 })
 
 describe('readProgress', () => {
@@ -2629,6 +2961,210 @@ describe('renderProgress', () => {
 			].join('\n'),
 		)
 		expect(renderProgress([])).toBe('')
+	})
+})
+
+describe('filterProgressScopes', () => {
+	it('keeps the entries whose scope the options list, in order, and every entry without a list', () => {
+		const spans: readonly ProgressSpan[] = [
+			{ scope: 'module', project: 'unit', module: 'a.test.ts', name: 'a.test.ts', duration: 5 },
+			{ scope: 'case', project: 'unit', module: 'a.test.ts', name: 'adds', duration: 4 },
+			{ scope: 'step', project: 'unit', module: 'a.test.ts', name: 'click Save', duration: 3 },
+		]
+		expect(
+			filterProgressScopes(spans, { scopes: ['step', 'module'] }).map((span) => span.name),
+		).toEqual(['a.test.ts', 'click Save'])
+		expect(filterProgressScopes(spans)).toEqual(spans)
+		expect(filterProgressScopes(spans, { scopes: [] })).toEqual([])
+	})
+})
+
+describe('resolveProgressLimit', () => {
+	it('returns the default for an absent or non-finite limit and a whole non-negative limit otherwise', () => {
+		expect(resolveProgressLimit()).toBe(PROGRESS_SPAN_LIMIT)
+		expect(resolveProgressLimit({ limit: Number.NaN })).toBe(PROGRESS_SPAN_LIMIT)
+		expect(resolveProgressLimit({ limit: Number.POSITIVE_INFINITY })).toBe(PROGRESS_SPAN_LIMIT)
+		expect(resolveProgressLimit({ limit: 2.7 })).toBe(2)
+		expect(resolveProgressLimit({ limit: 0 })).toBe(0)
+		expect(resolveProgressLimit({ limit: -3 })).toBe(0)
+	})
+})
+
+describe('renderProgressIdentity', () => {
+	it('renders the project tag, the module, and the name with secrets redacted', () => {
+		expect(
+			renderProgressIdentity({
+				scope: 'case',
+				project: 'token=hunter2',
+				module: 'Bearer abc.def',
+				name: 'sends\npassword=hunter2',
+				duration: 1,
+			}),
+		).toBe('[token=[REDACTED]] Bearer [REDACTED] :: sends password=[REDACTED]')
+		expect(
+			renderProgressIdentity({
+				scope: 'module',
+				project: 'unit',
+				module: 'a.test.ts',
+				name: 'a.test.ts',
+				duration: 1,
+			}),
+		).toBe('[unit] a.test.ts')
+		expect(
+			renderProgressIdentity({
+				scope: 'stage',
+				project: undefined,
+				module: undefined,
+				name: 'build',
+				duration: 1,
+			}),
+		).toBe('build')
+	})
+})
+
+describe('renderProgressSpans', () => {
+	it('renders each run with its shares, scope filter, and limit', () => {
+		const run: ProgressRun = {
+			...requireValue(computeProgressRun(PROGRESS_BAIL_EVENTS, 0)),
+			spans: [
+				{
+					scope: 'module',
+					project: 'unit',
+					module: 'a.test.ts',
+					name: 'a.test.ts',
+					duration: 27_000,
+				},
+				{
+					scope: 'case',
+					project: 'unit',
+					module: 'a.test.ts',
+					name: 'sends token=hunter2',
+					duration: 5_400,
+				},
+				{
+					scope: 'stage',
+					project: undefined,
+					module: undefined,
+					name: 'build\nall',
+					duration: 540,
+				},
+			],
+		}
+		expect(renderProgressSpans([run])).toBe(
+			[
+				'run 7 interrupted elapsed=54000ms spans=3/3',
+				'  module 27000ms (50.0%) [unit] a.test.ts',
+				'  case 5400ms (10.0%) [unit] a.test.ts :: sends token=[REDACTED]',
+				'  stage 540ms (1.0%) build all',
+			].join('\n'),
+		)
+		expect(renderProgressSpans([run], { scopes: ['case', 'stage'], limit: 1 })).toBe(
+			[
+				'run 7 interrupted elapsed=54000ms spans=1/2',
+				'  case 5400ms (10.0%) [unit] a.test.ts :: sends token=[REDACTED]',
+			].join('\n'),
+		)
+		expect(renderProgressSpans([run], { limit: Number.NaN }).split('\n')).toHaveLength(4)
+		expect(renderProgressSpans([run], { limit: 1.9 }).split('\n')).toHaveLength(2)
+		expect(renderProgressSpans([{ ...run, elapsed: 0 }], { scopes: ['stage'] })).toBe(
+			['run 7 interrupted elapsed=0ms spans=1/1', '  stage 540ms (-) build all'].join('\n'),
+		)
+	})
+
+	it('renders an empty state for a zero limit, an unmatched scope, and a run with no spans', () => {
+		const run: ProgressRun = {
+			...requireValue(computeProgressRun(PROGRESS_BAIL_EVENTS, 0)),
+			spans: [{ scope: 'case', project: 'unit', module: 'a.test.ts', name: 'adds', duration: 5 }],
+		}
+		expect(renderProgressSpans([run], { limit: 0 })).toBe(
+			['run 7 interrupted elapsed=54000ms spans=0/1', '  (no spans)'].join('\n'),
+		)
+		expect(renderProgressSpans([run, { ...run, pid: 8, spans: [] }], { limit: -2 })).toBe(
+			[
+				'run 7 interrupted elapsed=54000ms spans=0/1',
+				'  (no spans)',
+				'run 8 interrupted elapsed=54000ms spans=0/0',
+				'  (no spans)',
+			].join('\n'),
+		)
+		expect(renderProgressSpans([run], { scopes: ['hook'] })).toBe(
+			['run 7 interrupted elapsed=54000ms spans=0/0', '  (no spans)'].join('\n'),
+		)
+		expect(renderProgressSpans([])).toBe('')
+	})
+})
+
+describe('renderProgressDrift', () => {
+	it('renders both sides, the signed delta, and the ratio, with a dash for each absent value', () => {
+		const entries: readonly ProgressDrift[] = [
+			{
+				scope: 'case',
+				project: 'unit',
+				module: 'a.test.ts',
+				name: 'fresh',
+				before: undefined,
+				after: 70,
+				delta: undefined,
+				ratio: undefined,
+			},
+			{
+				scope: 'case',
+				project: 'unit',
+				module: 'a.test.ts',
+				name: 'adds',
+				before: 50,
+				after: 80,
+				delta: 30,
+				ratio: 1.6,
+			},
+			{
+				scope: 'case',
+				project: 'unit',
+				module: 'a.test.ts',
+				name: 'zero',
+				before: 0,
+				after: 0,
+				delta: 0,
+				ratio: undefined,
+			},
+			{
+				scope: 'module',
+				project: 'unit',
+				module: 'a.test.ts',
+				name: 'a.test.ts',
+				before: 100,
+				after: 90,
+				delta: -10,
+				ratio: 0.9,
+			},
+			{
+				scope: 'step',
+				project: undefined,
+				module: undefined,
+				name: 'Bearer abc.def',
+				before: 15,
+				after: undefined,
+				delta: undefined,
+				ratio: undefined,
+			},
+		]
+		expect(renderProgressDrift(entries)).toBe(
+			[
+				'drift 5/5',
+				'  case - -> 70ms (-, -) [unit] a.test.ts :: fresh',
+				'  case 50ms -> 80ms (+30ms, 1.60x) [unit] a.test.ts :: adds',
+				'  case 0ms -> 0ms (+0ms, -) [unit] a.test.ts :: zero',
+				'  module 100ms -> 90ms (-10ms, 0.90x) [unit] a.test.ts',
+				'  step 15ms -> - (-, -) Bearer [REDACTED]',
+			].join('\n'),
+		)
+		expect(renderProgressDrift(entries, { scopes: ['case'], limit: 1 })).toBe(
+			['drift 1/3', '  case - -> 70ms (-, -) [unit] a.test.ts :: fresh'].join('\n'),
+		)
+		expect(renderProgressDrift(entries, { limit: 0 })).toBe(
+			['drift 0/5', '  (no spans)'].join('\n'),
+		)
+		expect(renderProgressDrift([])).toBe(['drift 0/0', '  (no spans)'].join('\n'))
 	})
 })
 
@@ -2939,6 +3475,7 @@ describe('renderProgressSummary', () => {
 			failures: [],
 			overhead: 2.5,
 			unhandled: [],
+			spans: [],
 		})
 		expect(line).toBe('PASSED 3/3 (2 passed, 0 failed, 1 skipped) in 1m05s (overhead 2.5 ms)')
 	})

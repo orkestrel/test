@@ -27,6 +27,8 @@ export type JournalTrace =
 			readonly step?: string
 			/** Holds the elapsed milliseconds since recording started. */
 			readonly time: number
+			/** Holds the elapsed milliseconds since the previous journey event, when measured. */
+			readonly duration?: number
 			/** Holds the observed step result or detail when present. */
 			readonly detail?: string
 	  }

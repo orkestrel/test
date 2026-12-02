@@ -298,7 +298,52 @@ export type ProgressConsoleFilter = (
 ) => boolean | void
 
 /** Names the category a {@link ProgressSpanEvent} carries. */
-export type ProgressSpanCategory = 'journey' | 'harness' | 'annotation'
+export type ProgressSpanCategory = 'journey' | 'harness' | 'annotation' | 'stage'
+
+/** Names the level a finished span sits at. */
+export type ProgressScope = 'stage' | 'project' | 'module' | 'hook' | 'case' | 'step'
+
+/** Represents one finished timed span of a run. */
+export interface ProgressSpan {
+	/** Names the span's level. */
+	readonly scope: ProgressScope
+	/** Names the Vitest project when known. */
+	readonly project: string | undefined
+	/** Holds the module path relative to the run's root when known. */
+	readonly module: string | undefined
+	/** Holds the formatted label naming the stage, project, module, hook, case, or step. */
+	readonly name: string
+	/** Holds the elapsed duration in milliseconds. */
+	readonly duration: number
+}
+
+/** Configures how `renderProgressSpans` and `renderProgressDrift` filter and bound output. */
+export interface ProgressSpanOptions {
+	/** Keeps only spans whose `scope` appears in this list. Default: all scopes. */
+	readonly scopes?: readonly ProgressScope[]
+	/** Caps rendered entries per run or drift table. Default: `PROGRESS_SPAN_LIMIT`. */
+	readonly limit?: number
+}
+
+/** Compares the summed duration of one span identity between an earlier and a later run. */
+export interface ProgressDrift {
+	/** Names the span's level. */
+	readonly scope: ProgressScope
+	/** Names the Vitest project when known. */
+	readonly project: string | undefined
+	/** Holds the module path relative to the run's root when known. */
+	readonly module: string | undefined
+	/** Holds the span label. */
+	readonly name: string
+	/** Holds the summed duration in milliseconds from the earlier span list, or `undefined` when absent. */
+	readonly before: number | undefined
+	/** Holds the summed duration in milliseconds from the later span list, or `undefined` when absent. */
+	readonly after: number | undefined
+	/** Holds `after - before` when both durations exist, or `undefined` when either side is absent. */
+	readonly delta: number | undefined
+	/** Holds `after / before` when both durations exist and `before > 0`, or `undefined` otherwise. */
+	readonly ratio: number | undefined
+}
 
 /** Represents one error a progress line carries: its first message line and where it was thrown. */
 export interface ProgressError {
@@ -471,7 +516,7 @@ export interface ProgressConsoleEvent extends ProgressStamp {
 	readonly id?: string
 }
 
-/** Represents a journey, harness, or annotation span event emitted during a run. */
+/** Represents a journey, harness, annotation, or stage span event emitted during a run. */
 export interface ProgressSpanEvent extends ProgressStamp {
 	/** Names the line's event. */
 	readonly event: 'span'
@@ -652,6 +697,8 @@ export interface ProgressRun {
 	readonly overhead: number | undefined
 	/** Lists the errors Vitest reported outside any case, empty while the run is live. */
 	readonly unhandled: readonly ProgressError[]
+	/** Lists every finished span, slowest first. */
+	readonly spans: readonly ProgressSpan[]
 }
 
 /** Represents the Vitest plugin that adds one progress reporter to every run naming a progress file. */

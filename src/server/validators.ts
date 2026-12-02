@@ -122,7 +122,7 @@ export const isProgressEvent: Guard<ProgressEvent> = unionOf(
 	recordOf(
 		{
 			event: literalOf('span'),
-			category: literalOf('journey', 'harness', 'annotation'),
+			category: literalOf('journey', 'harness', 'annotation', 'stage'),
 			label: isString,
 			phase: isString,
 			step: isString,

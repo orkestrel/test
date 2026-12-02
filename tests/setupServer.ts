@@ -1129,8 +1129,8 @@ export function renderPluginConfig(options: PluginFixtureOptions): string {
  * Runs the installed Vitest through `process.execPath` in a scratch directory over a fixture
  * configuration and the one passing case, and reads the progress file and JSON report it wrote.
  *
- * @remarks The outer run's `VITEST` variables stay behind, so the spawned run starts as a
- * consumer's would.
+ * @remarks The outer run's `VITEST` variables and its `ORKESTREL_PROGRESS_FILE` variable, in any
+ * letter case, stay behind, so the spawned run starts as a consumer's would.
  */
 export function runVitestFixture(
 	scratch: ScratchInterface,
@@ -1140,7 +1140,9 @@ export function runVitestFixture(
 	scratch.write('vitest.config.mjs', config)
 	scratch.write('one.test.js', PASSING_CASE_SOURCE)
 	const env = Object.fromEntries(
-		Object.entries(process.env).filter(([name]) => !name.startsWith('VITEST')),
+		Object.entries(process.env).filter(
+			([name]) => !name.startsWith('VITEST') && name.toLowerCase() !== 'orkestrel_progress_file',
+		),
 	)
 	const result = spawnSync(
 		process.execPath,
@@ -2050,6 +2052,7 @@ function buildProgressLabelRun(relation: ProgressRelation): ProgressRun {
 		failures: [failure],
 		overhead: 0,
 		unhandled: [],
+		spans: [],
 	}
 }
 

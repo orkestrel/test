@@ -408,6 +408,7 @@ export class ProgressNarrator implements ProgressNarratorInterface {
 			failures: this.#failures,
 			overhead: event.overhead,
 			unhandled: event.unhandled,
+			spans: [],
 		}
 		this.#writePermanent(`${renderProgressSummary(run, { styled: this.#styled })}\n`)
 	}

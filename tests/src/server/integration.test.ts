@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { extractProgressEvents, readProgress } from '@src/server'
@@ -41,6 +42,36 @@ describe('the progress plugin in a spawned Vitest run', { timeout: 30_000 }, () 
 			})),
 		).toStrictEqual([{ state: 'passed', done: 2, planned: 2, projects: ['alpha', 'beta'] }])
 	})
+
+	it.for(['ORKESTREL_PROGRESS_FILE', 'orkestrel_progress_file'])(
+		'keeps the outer %s variable from the spawned run',
+		async (name, { onTestFinished }) => {
+			const scratch = await createServerFixture('outer-')
+			const outer = join(scratch.path, 'outer.progress.jsonl')
+			const previous = process.env[name]
+			onTestFinished(() => {
+				if (previous === undefined) Reflect.deleteProperty(process.env, name)
+				else process.env[name] = previous
+				scratch.destroy()
+			})
+			process.env[name] = outer
+			const run = runVitestFixture(
+				scratch,
+				renderPluginConfig({
+					root: true,
+					projects: false,
+					listed: false,
+					named: false,
+					path: false,
+				}),
+				CAPTURE_FLAGS.filter((flag) => !flag.startsWith('--outputFile.progress=')),
+			)
+			expect([run.result.status, readOutput(run.result)]).toStrictEqual([0, expect.any(String)])
+			expect(run.instances).toBe(0)
+			expect(run.progress).toBeUndefined()
+			expect(existsSync(outer)).toBe(false)
+		},
+	)
 
 	it('writes no progress file under the same flags from a listed reporter and no plugin', async ({
 		onTestFinished,

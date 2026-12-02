@@ -1,6 +1,7 @@
 import type {
 	ProgressDisplayMode,
 	ProgressRelation,
+	ProgressScope,
 	ProgressSpanCategory,
 	ProgressState,
 } from './types.js'
@@ -124,4 +125,18 @@ export const PROGRESS_SPAN_CATEGORIES: readonly ProgressSpanCategory[] = Object.
 	'journey',
 	'harness',
 	'annotation',
+	'stage',
 ])
+
+/** Lists every finished span scope in coarse-to-fine tie-breaking order. */
+export const PROGRESS_SCOPES: readonly ProgressScope[] = Object.freeze([
+	'stage',
+	'project',
+	'module',
+	'hook',
+	'case',
+	'step',
+])
+
+/** Caps the span or drift entries rendered when no explicit limit is given. */
+export const PROGRESS_SPAN_LIMIT = 20
