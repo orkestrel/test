@@ -728,7 +728,7 @@ export interface ChildHandle {
 	kill(signal?: NodeJS.Signals | number): boolean
 }
 
-/** Holds a reading of the host's load: each processor's busy and total times, and its memory. */
+/** Holds a reading of the host's load: each processor's busy and total times, its memory, and this process's own processor time. */
 export interface HostLoad {
 	/** Holds, per logical processor, the milliseconds it spent busy and in all, since boot. */
 	readonly processors: ReadonlyArray<readonly [busy: number, total: number]>
@@ -738,4 +738,6 @@ export interface HostLoad {
 	readonly total: number
 	/** Holds this process's resident bytes. */
 	readonly resident: number
+	/** Holds this process's user and system processor milliseconds. */
+	readonly own: number
 }

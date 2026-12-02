@@ -22,6 +22,7 @@ import type {
 } from '@src/server'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { Worker } from 'node:worker_threads'
 import {
 	chmodSync,
 	existsSync,
@@ -2963,7 +2964,7 @@ describe('readHostLoad', () => {
 })
 
 describe('computeHostBusy', () => {
-	const memory = { free: 0, total: 0, resident: 0 }
+	const memory = { free: 0, total: 0, resident: 0, own: 0 }
 
 	it('computes the exact busy share across several processors', () => {
 		const before: HostLoad = {
@@ -3057,6 +3058,42 @@ describe('computeHostBusy', () => {
 		}
 		const after: HostLoad = { processors: [[40, 200]], ...memory }
 		expect(computeHostBusy(before, after)).toBe(0.3)
+	})
+
+	it('returns 0 when the own time equals the busy delta', () => {
+		const before: HostLoad = { processors: [[0, 100]], ...memory }
+		const after: HostLoad = { processors: [[40, 200]], ...memory, own: 40 }
+		expect(computeHostBusy(before, after)).toBe(0)
+	})
+
+	it('clamps to 0 when the own time exceeds the busy delta', () => {
+		const before: HostLoad = { processors: [[0, 100]], ...memory }
+		const after: HostLoad = { processors: [[40, 200]], ...memory, own: 90 }
+		expect(computeHostBusy(before, after)).toBe(0)
+	})
+
+	it('deducts a partial own delta linearly', () => {
+		const before: HostLoad = { processors: [[0, 100]], ...memory, own: 5 }
+		const after: HostLoad = { processors: [[60, 200]], ...memory, own: 25 }
+		expect(computeHostBusy(before, after)).toBe(0.4)
+	})
+
+	it('ignores a negative own delta', () => {
+		const before: HostLoad = { processors: [[0, 100]], ...memory, own: 50 }
+		const after: HostLoad = { processors: [[40, 200]], ...memory, own: 10 }
+		expect(computeHostBusy(before, after)).toBe(0.4)
+	})
+
+	it('raises own across a worker-thread burn and keeps the excluded share bounded', async () => {
+		const before = readHostLoad()
+		const worker = new Worker('const end = Date.now() + 150; while (Date.now() < end) {}', {
+			eval: true,
+		})
+		await once(worker, 'exit')
+		const after = readHostLoad()
+		expect(after.own).toBeGreaterThan(before.own)
+		const share = computeHostBusy(before, after)
+		expect(Number.isNaN(share) || (share >= 0 && share <= 1)).toBe(true)
 	})
 
 	it('returns NaN or a share within zero and one across two real readings', () => {

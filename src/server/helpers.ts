@@ -1999,18 +1999,20 @@ export async function terminateChild(child: ChildHandle, timeout = 5_000): Promi
 }
 
 /**
- * Reads the host's load as each logical processor's busy and total milliseconds since boot, plus free, total, and this process's resident memory in bytes.
+ * Reads the host's load as each logical processor's busy and total milliseconds since boot, plus free, total, and this process's resident memory in bytes, and this process's own user and system processor milliseconds in `own`.
  *
- * @returns A frozen snapshot of the host's processor times and memory.
+ * @returns A frozen snapshot of the host's processor times, memory, and own processor time.
  * @example
  * ```ts
  * import { readHostLoad } from '@orkestrel/test/server'
  *
  * const load = readHostLoad()
  * load.processors.length > 0 // true
+ * load.own >= 0 // true, this process's own processor milliseconds
  * ```
  */
 export function readHostLoad(): HostLoad {
+	const usage = process.cpuUsage()
 	const processors = cpus().map(({ times }): readonly [number, number] => {
 		const total = times.user + times.nice + times.sys + times.idle + times.irq
 		return Object.freeze([total - times.idle, total])
@@ -2020,21 +2022,22 @@ export function readHostLoad(): HostLoad {
 		free: freemem(),
 		total: totalmem(),
 		resident: process.memoryUsage().rss,
+		own: (usage.user + usage.system) / 1000,
 	})
 }
 
 /**
- * Computes the share of processor time the host spent busy between two load readings.
+ * Computes the share of processor time other processes on the host spent busy between two load readings, excluding this process's own processor milliseconds (`own`) from the busy time.
  *
  * @param before - The earlier reading.
  * @param after - The later reading.
- * @returns The busy share from 0 to 1, or `NaN` when no processor time elapsed between the readings.
+ * @returns The other-host busy share from 0 to 1, or `NaN` when no processor time elapsed between the readings.
  * @example
  * ```ts
  * import { computeHostBusy, readHostLoad } from '@orkestrel/test/server'
  *
  * const before = readHostLoad()
- * const share = computeHostBusy(before, readHostLoad()) // a share in [0, 1], or NaN when no time elapsed
+ * const share = computeHostBusy(before, readHostLoad()) // the other-host busy share in [0, 1], or NaN when no time elapsed
  * ```
  */
 export function computeHostBusy(before: HostLoad, after: HostLoad): number {
@@ -2046,5 +2049,6 @@ export function computeHostBusy(before: HostLoad, after: HostLoad): number {
 		(sum, [, all], index) => sum + all - (before.processors[index]?.[1] ?? all),
 		0,
 	)
-	return total > 0 ? Math.min(1, Math.max(0, busy / total)) : Number.NaN
+	const own = Math.max(0, after.own - before.own)
+	return total > 0 ? Math.min(1, Math.max(0, (busy - own) / total)) : Number.NaN
 }
