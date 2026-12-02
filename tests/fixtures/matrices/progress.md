@@ -26,30 +26,30 @@ How do `ProgressReporter` manage its lifecycle and `computeProgressRun` / `rende
 | prior          | condition | Whether the failure occurred before `cancel` and ended by `cancel.wall` (`true` or `false`) |
 | relation       | condition | `ProgressRelation` passed to `renderProgress` (`first`, `later`, or `bail`)                 |
 | to             | outcome   | Next `ProgressReporterPhase` (`idle`, `suppressed`, or `active`)                            |
-| writes         | outcome   | Whether a line is appended (`yes`, `no`, or `throws`)                                       |
+| writes         | outcome   | Whether a file line is appended (`yes` or `no`)                                             |
 | status         | outcome   | Computed `ProgressRun.state` or `absent` when no `init` exists                              |
 | classification | outcome   | Computed `ProgressFailure.relation` (`first`, `later`, or `bail`)                           |
 | label          | outcome   | Rendered failure heading prefix (`FIRST`, `FAILED`, or `AFTER-BAIL`)                        |
 
 ## Reporter lifecycle
 
-| id          | surface  | from       | event  | destination | to         | writes | why                                                                                                  | state | today |
-| ----------- | -------- | ---------- | ------ | ----------- | ---------- | ------ | ---------------------------------------------------------------------------------------------------- | ----- | ----- |
-| progress-1  | reporter | idle       | open   | absent      | idle       | throws | Opening an idle reporter without a progress destination throws and leaves it idle.                   | holds |       |
-| progress-2  | reporter | idle       | open   | primary     | active     | yes    | Opening an idle reporter for a primary destination transitions to active and writes `init`.          | holds |       |
-| progress-3  | reporter | idle       | open   | duplicate   | suppressed | no     | Opening an idle reporter for a duplicate destination transitions to suppressed and writes nothing.   | holds |       |
-| progress-4  | reporter | idle       | queue  |             | idle       | no     | Queueing a module while idle registers no cancel hook and stays idle.                                | holds |       |
-| progress-5  | reporter | idle       | report |             | idle       | no     | Reporting run events while idle writes nothing and stays idle.                                       | holds |       |
-| progress-6  | reporter | suppressed | open   | absent      | suppressed | throws | Opening a suppressed reporter without a progress destination throws without changing phase.          | holds |       |
-| progress-7  | reporter | suppressed | open   | primary     | active     | yes    | Opening a suppressed reporter for a primary destination transitions to active and writes `init`.     | holds |       |
-| progress-8  | reporter | suppressed | open   | duplicate   | suppressed | no     | Opening a suppressed reporter for a duplicate destination keeps it suppressed and writes nothing.    | holds |       |
-| progress-9  | reporter | suppressed | queue  |             | suppressed | no     | Queueing a module while suppressed registers no cancel hook and stays suppressed.                    | holds |       |
-| progress-10 | reporter | suppressed | report |             | suppressed | no     | Reporting run events while suppressed writes nothing and stays suppressed.                           | holds |       |
-| progress-11 | reporter | active     | open   | absent      | active     | throws | Opening an active reporter without a progress destination throws and stays active.                   | holds |       |
-| progress-12 | reporter | active     | open   | primary     | active     | yes    | Opening an active reporter for a primary destination remains active and writes `init`.               | holds |       |
-| progress-13 | reporter | active     | open   | duplicate   | suppressed | no     | Opening an active reporter for a duplicate destination transitions to suppressed and writes nothing. | holds |       |
-| progress-14 | reporter | active     | queue  |             | active     | no     | Queueing a module while active registers the cancel listener without appending a line.               | holds |       |
-| progress-15 | reporter | active     | report |             | active     | yes    | Reporting run events while active appends the JSON line and remains active.                          | holds |       |
+| id          | surface  | from       | event  | destination | to         | writes | why                                                                                                    | state | today |
+| ----------- | -------- | ---------- | ------ | ----------- | ---------- | ------ | ------------------------------------------------------------------------------------------------------ | ----- | ----- |
+| progress-1  | reporter | idle       | open   | absent      | active     | no     | Opening an idle reporter without a progress destination transitions to active and writes no file.      | holds |       |
+| progress-2  | reporter | idle       | open   | primary     | active     | yes    | Opening an idle reporter for a primary destination transitions to active and writes `init`.            | holds |       |
+| progress-3  | reporter | idle       | open   | duplicate   | suppressed | no     | Opening an idle reporter for a duplicate destination transitions to suppressed and writes nothing.     | holds |       |
+| progress-4  | reporter | idle       | queue  |             | idle       | no     | Queueing a module while idle registers no cancel hook and stays idle.                                  | holds |       |
+| progress-5  | reporter | idle       | report |             | idle       | no     | Reporting run events while idle writes nothing and stays idle.                                         | holds |       |
+| progress-6  | reporter | suppressed | open   | absent      | active     | no     | Opening a suppressed reporter without a progress destination transitions to active and writes no file. | holds |       |
+| progress-7  | reporter | suppressed | open   | primary     | active     | yes    | Opening a suppressed reporter for a primary destination transitions to active and writes `init`.       | holds |       |
+| progress-8  | reporter | suppressed | open   | duplicate   | suppressed | no     | Opening a suppressed reporter for a duplicate destination keeps it suppressed and writes nothing.      | holds |       |
+| progress-9  | reporter | suppressed | queue  |             | suppressed | no     | Queueing a module while suppressed registers no cancel hook and stays suppressed.                      | holds |       |
+| progress-10 | reporter | suppressed | report |             | suppressed | no     | Reporting run events while suppressed writes nothing and stays suppressed.                             | holds |       |
+| progress-11 | reporter | active     | open   | absent      | active     | no     | Opening an active reporter without a progress destination remains active and writes no file.           | holds |       |
+| progress-12 | reporter | active     | open   | primary     | active     | yes    | Opening an active reporter for a primary destination remains active and writes `init`.                 | holds |       |
+| progress-13 | reporter | active     | open   | duplicate   | suppressed | no     | Opening an active reporter for a duplicate destination transitions to suppressed and writes nothing.   | holds |       |
+| progress-14 | reporter | active     | queue  |             | active     | no     | Queueing a module while active registers the cancel listener without appending a line.                 | holds |       |
+| progress-15 | reporter | active     | report |             | active     | yes    | Reporting run events while active appends the JSON line and remains active.                            | holds |       |
 
 ## Run status
 

@@ -458,6 +458,15 @@ export default defineConfig({
 	test: {
 		// Vitest 5.0.5 hands cached code to the module runner as bytes, which breaks stack mapping.
 		fsModuleCache: false,
+		onConsoleLog(log) {
+			if (
+				log
+					.split(/\r?\n/u)
+					.every((line) => line.length === 0 || line.startsWith('\u0000orkestrel:trace:'))
+			) {
+				return false
+			}
+		},
 		projects: [
 			srcCore,
 			srcBrowser,

@@ -1,3 +1,4 @@
+import type { JournalTrace } from '@src/browser'
 import {
 	buildDenial,
 	clickAccessible,
@@ -49,7 +50,7 @@ describe('journey factories', () => {
 			journal.stop()
 			journal.record('click', 'After', 'ignored')
 			expect(journal.steps).toStrictEqual([
-				{ action: 'click', trigger: 'Evaluate', result: 'alerts=0' },
+				{ action: 'click', trigger: 'Evaluate', result: 'alerts=0', time: expect.any(Number) },
 			])
 		})
 
@@ -176,7 +177,7 @@ describe('journey factories', () => {
 			// `stop` would then hand back a wrapper instead of the recorder that was there.
 			expect(printed.calls).toStrictEqual([['first']])
 			expect(journal.steps).toStrictEqual([
-				{ action: 'click', trigger: 'Second', result: 'alerts=1' },
+				{ action: 'click', trigger: 'Second', result: 'alerts=1', time: expect.any(Number) },
 			])
 			expect(journal.output).toStrictEqual([])
 		})
@@ -231,7 +232,7 @@ describe('journey factories', () => {
 					// click rather than the state it was in before.
 					expect(perceived).not.toBe(idle)
 					expect(journal.steps).toStrictEqual([
-						{ action: 'click', trigger: 'Evaluate', result: perceived },
+						{ action: 'click', trigger: 'Evaluate', result: perceived, time: expect.any(Number) },
 					])
 					expect(journal.output).toStrictEqual([])
 
@@ -941,6 +942,24 @@ describe('journey factories', () => {
 			expect(harness.failed).toBe(0)
 
 			harness.destroy()
+		})
+
+		it('emits mount, execute, and unmount trace frames to its sink when trace is enabled', async () => {
+			const traces: JournalTrace[] = []
+			const harness = createHarness({
+				scenarios: [requireValue(DISCLOSURE_SCENARIOS[0])],
+				build: () =>
+					buildDisclosure((actual, expected) => {
+						expect(actual).toBe(expected)
+					}),
+				state: readDisclosure,
+				sink: (trace) => traces.push(trace),
+			})
+			await harness.execute()
+			harness.destroy()
+			harness.destroy()
+			expect(traces.map((trace) => trace.label)).toEqual(['mount', 'execute', 'unmount'])
+			expect(traces.every((trace) => trace.category === 'harness')).toBe(true)
 		})
 
 		// T3-C2. A phase that throws a string is the row failing rather than an exceptional exit:

@@ -4,6 +4,8 @@ import type { StabilityOptions } from '../captures/types.js'
 import type {
 	AccessibilityNode,
 	AnimationResult,
+	JournalSink,
+	JournalTrace,
 	ProtocolPoint,
 	SettleOptions,
 	StateOptions,
@@ -37,6 +39,8 @@ import {
 	FOCUS_SEGMENT_LIMIT,
 	HEADER_ROLES,
 	IMPLICIT_ROLES,
+	JOURNAL_TRACE_CHANNEL,
+	JOURNAL_TRACE_PREFIX,
 	POINTER_HOLD,
 	SEGMENTED_INPUT_TYPES,
 } from './constants.js'
@@ -235,9 +239,31 @@ export function recordConsole(
 	forward: (...data: unknown[]) => void,
 ): (...data: unknown[]) => void {
 	return (...data) => {
-		output.push(`${name}: ${data.map((value) => String(value)).join(' ')}`)
+		const [first] = data
+		if (!isString(first) || !first.startsWith(JOURNAL_TRACE_PREFIX)) {
+			output.push(`${name}: ${data.map((value) => String(value)).join(' ')}`)
+		}
 		forward(...data)
 	}
+}
+
+/**
+ * Emits one browser journal or harness trace frame to the configured sink or `console.debug`.
+ *
+ * @param trace - The trace frame to emit.
+ * @param sink - Optional sink callback receiving the trace frame directly.
+ *
+ * @example
+ * ```ts
+ * emitJournalTrace({ category: 'journey', label: 'start', time: 0 }, () => {})
+ * ```
+ */
+export function emitJournalTrace(trace: JournalTrace, sink?: JournalSink): void {
+	if (sink !== undefined) {
+		sink(trace)
+		return
+	}
+	JOURNAL_TRACE_CHANNEL(`${JOURNAL_TRACE_PREFIX}${JSON.stringify(trace)}`)
 }
 
 /**

@@ -21,6 +21,7 @@ import {
 	describeTree,
 	driveHold,
 	driveTraversal,
+	emitJournalTrace,
 	FIELD_ROLES,
 	FOCUSABLE_SELECTOR,
 	FOCUS_SEGMENT_LIMIT,
@@ -177,6 +178,17 @@ describe('journey helpers', () => {
 			})
 			expect(() => channel('boom')).toThrow('Console is gone')
 			expect(output).toStrictEqual(['error: boom'])
+		})
+
+		it('forwards trace frames without recording them into console output', () => {
+			const forwarded = createRecorder<[unknown]>()
+			const output: string[] = []
+			const channel = recordConsole('debug', output, forwarded.handler)
+			emitJournalTrace({ category: 'journey', label: 'start', time: 0 }, (trace) =>
+				channel(`\u0000orkestrel:trace:${JSON.stringify(trace)}`),
+			)
+			expect(output).toStrictEqual([])
+			expect(forwarded.count).toBe(1)
 		})
 	})
 

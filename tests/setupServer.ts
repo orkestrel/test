@@ -7,10 +7,12 @@ import type { Reporter, Vitest } from 'vitest/node'
 import type { MatrixCase, MatrixReasonEngine, MatrixSubject } from '@src/core'
 import type {
 	ChildHandle,
+	ProgressConsoleFilter,
 	ProgressEvent,
 	ProgressFailure,
 	ProgressRelation,
 	ProgressRun,
+	ProgressStreamInterface,
 	ScratchInterface,
 } from '@src/server'
 import type { DistributionResolution, Format } from './setup.js'
@@ -48,7 +50,6 @@ import { resolveBrowser, resolvePinnedBrowser } from '../configs/browsers.js'
 import {
 	buildMatrixRow,
 	buildMatrixSubjects,
-	captureError,
 	invokeUnchecked,
 	readProperty,
 	requireValue,
@@ -1295,6 +1296,10 @@ export interface ProgressFixtureOptions {
 	readonly loader?: boolean
 	/** If `false`, the nested run names no progress file. Default: `true`. */
 	readonly named?: boolean
+	/** If `true`, runs the nested Vitest suite inside headless Chromium Browser Mode. */
+	readonly browser?: boolean
+	/** Optional `onConsoleLog` filter installed on the nested Vitest configuration before startup. */
+	readonly onConsoleLog?: ProgressConsoleFilter
 	/**
 	 * Holds the test modules the nested run executes. Default: `PROGRESS_BAIL_MODULES` under a bail,
 	 * `PROGRESS_MODULES` otherwise.
@@ -1322,7 +1327,9 @@ export async function recordProgressRun(
 ): Promise<ProgressFixtureResult> {
 	const modules =
 		options.modules ?? (options.bail === undefined ? PROGRESS_MODULES : PROGRESS_BAIL_MODULES)
+	if (options.browser === true) mkdirSync(join(ROOT, 'tmp'), { recursive: true })
 	const scratch = createScratch({
+		...(options.browser === true ? { parent: join(ROOT, 'tmp') } : {}),
 		prefix: 'progress-',
 		files: options.loader
 			? { ...modules, 'vitest.config.mjs': 'export default { test: { globals: true } }\n' }
@@ -1331,6 +1338,19 @@ export async function recordProgressRun(
 	const exit = process.exitCode
 	try {
 		const { createVitest } = await import('vitest/node')
+		const instances: NonNullable<
+			NonNullable<Parameters<typeof createVitest>[1]>['browser']
+		>['instances'] = [{ browser: 'chromium', headless: true }]
+		const browser =
+			options.browser === true
+				? {
+						enabled: true,
+						provider: (await import('@vitest/browser-playwright')).playwright(
+							resolveBrowser(resolvePinnedBrowser(), process.platform, process.env),
+						),
+						instances,
+					}
+				: undefined
 		const vitest = await createVitest('test', {
 			root: scratch.path,
 			config: options.loader ? 'vitest.config.mjs' : false,
@@ -1346,6 +1366,19 @@ export async function recordProgressRun(
 					: { progress: 'progress.jsonl', json: 'report.json' },
 			...(options.bail === undefined ? {} : { bail: options.bail }),
 			...(options.pattern === undefined ? {} : { testNamePattern: options.pattern }),
+			...(options.onConsoleLog === undefined ? {} : { onConsoleLog: options.onConsoleLog }),
+			...(browser === undefined
+				? {}
+				: {
+						browser,
+						optimizeDeps: { include: ['@orkestrel/contract'] },
+						resolve: {
+							alias: {
+								'@orkestrel/test/browser': join(ROOT, 'src', 'browser', 'index.ts'),
+								'@src/core': join(ROOT, 'src', 'core', 'index.ts'),
+							},
+						},
+					}),
 		})
 		try {
 			await vitest.start()
@@ -1377,7 +1410,7 @@ export const PROGRESS_WALL = 1_000_000
  * caused it, a second failure arrives after the cancel, and two cases report a bail-cut skip.
  */
 export const PROGRESS_BAIL_EVENTS: readonly ProgressEvent[] = Object.freeze([
-	{ event: 'init', version: 1, wall: PROGRESS_WALL, bail: 1, time: 0, pid: 7 },
+	{ event: 'init', version: 2, wall: PROGRESS_WALL, bail: 1, time: 0, pid: 7 },
 	{
 		event: 'start',
 		specifications: [
@@ -1481,7 +1514,7 @@ export const PROGRESS_BAIL_EVENTS: readonly ProgressEvent[] = Object.freeze([
  * `dark` project's module is not yet collected.
  */
 export const PROGRESS_LIVE_EVENTS: readonly ProgressEvent[] = Object.freeze([
-	{ event: 'init', version: 1, wall: PROGRESS_WALL, bail: 0, time: 0, pid: 9 },
+	{ event: 'init', version: 2, wall: PROGRESS_WALL, bail: 0, time: 0, pid: 9 },
 	{
 		event: 'start',
 		specifications: [
@@ -1534,7 +1567,7 @@ export const PROGRESS_LIVE_EVENTS: readonly ProgressEvent[] = Object.freeze([
  * fails.
  */
 export const PROGRESS_BROKEN_EVENTS: readonly ProgressEvent[] = Object.freeze([
-	{ event: 'init', version: 1, wall: PROGRESS_WALL, bail: 0, time: 0, pid: 5 },
+	{ event: 'init', version: 2, wall: PROGRESS_WALL, bail: 0, time: 0, pid: 5 },
 	{
 		event: 'start',
 		specifications: [
@@ -1747,6 +1780,25 @@ export const MATRIX_SPOKEN_RULES: Readonly<
 	] as const),
 })
 
+/** Creates an in-memory `ProgressStreamInterface` recording written chunks. */
+export function createProgressStream(options?: {
+	readonly isTTY?: boolean
+	readonly columns?: number
+}): { readonly stream: ProgressStreamInterface; readonly chunks: string[] } {
+	const chunks: string[] = []
+	return {
+		chunks,
+		stream: {
+			...(options?.isTTY === undefined ? {} : { isTTY: options.isTTY }),
+			...(options?.columns === undefined ? {} : { columns: options.columns }),
+			write(chunk) {
+				chunks.push(chunk)
+				return true
+			},
+		},
+	}
+}
+
 /** Creates a real `@orkestrel/reason` logical reasoner compatible with `scanMatrixReason`. */
 export function createMatrixReasonEngine(): MatrixReasonEngine {
 	return createReason({ reasoners: [createLogicalReasoner()] })
@@ -1773,7 +1825,7 @@ async function applyProgressReporterEvent(
 	nextFile: string,
 	owned: Vitest[],
 ): Promise<{
-	readonly writes: 'yes' | 'no' | 'throws'
+	readonly writes: 'yes' | 'no'
 	readonly trackedFile: string | undefined
 	readonly quiescent: ProgressReporterPhase
 }> {
@@ -1782,13 +1834,11 @@ async function applyProgressReporterEvent(
 	const activeBefore = countProgressLines(scratch, from === 'active' ? activeFile : undefined)
 	if (event === 'open') {
 		if (destination === 'absent') {
-			const error = captureError(() => {
-				reporter.onInit(unsetVitest)
-			})
+			reporter.onInit(unsetVitest)
 			return {
-				writes: error === undefined ? 'no' : 'throws',
-				trackedFile: from === 'active' ? activeFile : undefined,
-				quiescent: baseQuiescent,
+				writes: 'no',
+				trackedFile: undefined,
+				quiescent: 'idle',
 			}
 		}
 		if (destination === 'primary') {
@@ -1847,7 +1897,11 @@ async function probeProgressReporterCase(
 	event: ProgressReporterEvent,
 	destination: ProgressDestination | undefined,
 ): Promise<MatrixCase> {
-	const reporter = new ProgressReporter()
+	const chunks: string[] = []
+	const reporter = new ProgressReporter({
+		mode: 'line',
+		stream: { write: (chunk) => chunks.push(chunk) > 0 },
+	})
 	const suffix = destination === undefined ? event : `${event}-${destination}`
 	const activeFile = `${from}-${suffix}-initial.jsonl`
 	const nextFile = `${from}-${suffix}-next.jsonl`
@@ -1879,8 +1933,16 @@ async function probeProgressReporterCase(
 			owned,
 		)
 		const probeBefore = countProgressLines(scratch, writeOutcome.trackedFile)
-		reporter.onTestRunStart([])
-		const stillActive = countProgressLines(scratch, writeOutcome.trackedFile) > probeBefore
+		const streamBefore = chunks.length
+		if (writeOutcome.trackedFile !== undefined) {
+			reporter.onTestRunStart([])
+		} else {
+			reporter.onTestRunEnd([], [], 'passed')
+		}
+		const stillActive =
+			writeOutcome.trackedFile !== undefined
+				? countProgressLines(scratch, writeOutcome.trackedFile) > probeBefore
+				: chunks.length > streamBefore
 		const to: ProgressReporterPhase = stillActive ? 'active' : writeOutcome.quiescent
 		return {
 			label:
@@ -1894,6 +1956,7 @@ async function probeProgressReporterCase(
 			observed: { to, writes: writeOutcome.writes },
 		}
 	} finally {
+		reporter.onTestRunEnd([], [], 'passed')
 		for (const vitest of owned) await vitest.close()
 	}
 }
@@ -1915,7 +1978,7 @@ export async function collectProgressReporterCases(): Promise<readonly MatrixCas
 			root: scratch.path,
 			config: false,
 			watch: false,
-			reporters: [new ProgressReporter()],
+			reporters: [new ProgressReporter({ mode: 'silent' })],
 			outputFile: { progress: 'dup.jsonl' },
 		})
 		try {
@@ -1994,7 +2057,7 @@ function buildProgressLabelRun(relation: ProgressRelation): ProgressRun {
 function buildProgressInitEvent(bail: number): ProgressEvent {
 	return {
 		event: 'init',
-		version: 1,
+		version: 2,
 		wall: PROGRESS_WALL,
 		bail,
 		time: 0,

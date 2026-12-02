@@ -3,14 +3,23 @@ import { isProgressError, isProgressEvent } from '@src/server'
 import { PROGRESS_BAIL_EVENTS, PROGRESS_LIVE_EVENTS } from '../../setupServer.js'
 
 describe('isProgressError', () => {
-	it('accepts a message with or without a location', () => {
+	it('accepts a message with or without optional location, cause, and diff', () => {
 		expect(isProgressError({ message: 'Error: refused' })).toBe(true)
 		expect(isProgressError({ message: 'Error: refused', location: 'a.test.ts:1:2' })).toBe(true)
+		expect(
+			isProgressError({
+				message: 'Error: failed import',
+				cause: 'Error: isolated',
+				diff: '- Expected\n+ Received',
+			}),
+		).toBe(true)
 	})
 
-	it('refuses a missing message, a non-string location, and a non-record', () => {
+	it('refuses a missing message, non-string optional fields, and a non-record', () => {
 		expect(isProgressError({ location: 'a.test.ts:1:2' })).toBe(false)
 		expect(isProgressError({ message: 'Error: refused', location: 4 })).toBe(false)
+		expect(isProgressError({ message: 'Error: refused', cause: 4 })).toBe(false)
+		expect(isProgressError({ message: 'Error: refused', diff: 4 })).toBe(false)
 		expect(isProgressError('Error: refused')).toBe(false)
 		expect(isProgressError(undefined)).toBe(false)
 	})
@@ -69,5 +78,82 @@ describe('isProgressEvent', () => {
 				pid: 2,
 			}),
 		).toBe(true)
+	})
+
+	it('accepts case retries, console, span, and heartbeat events and refuses malformed shapes', () => {
+		expect(
+			isProgressEvent({
+				event: 'case',
+				project: 'unit',
+				module: 'a.test.ts',
+				id: 'a0',
+				name: 'flaky',
+				state: 'passed',
+				retries: 2,
+				time: 10,
+				pid: 2,
+			}),
+		).toBe(true)
+		expect(
+			isProgressEvent({
+				event: 'console',
+				stream: 'stdout',
+				text: 'hello',
+				project: 'unit',
+				module: 'a.test.ts',
+				id: 'a0',
+				time: 10,
+				pid: 2,
+			}),
+		).toBe(true)
+		expect(isProgressEvent({ event: 'console', stream: 'other', text: 'x', time: 1, pid: 2 })).toBe(
+			false,
+		)
+		expect(
+			isProgressEvent({
+				event: 'span',
+				category: 'journey',
+				label: 'click',
+				phase: 'checkout',
+				step: 'click Pay',
+				duration: 12,
+				detail: 'paid',
+				time: 10,
+				pid: 2,
+			}),
+		).toBe(true)
+		expect(
+			isProgressEvent({
+				event: 'span',
+				category: 'unknown',
+				label: 'click',
+				time: 10,
+				pid: 2,
+			}),
+		).toBe(false)
+		expect(
+			isProgressEvent({
+				event: 'heartbeat',
+				done: 1,
+				planned: 4,
+				passed: 1,
+				failed: 0,
+				active: 1,
+				slowest: 'slow test',
+				time: 10_000,
+				pid: 2,
+			}),
+		).toBe(true)
+		expect(
+			isProgressEvent({
+				event: 'heartbeat',
+				done: 1,
+				planned: 4,
+				passed: 1,
+				failed: 0,
+				time: 10_000,
+				pid: 2,
+			}),
+		).toBe(false)
 	})
 })

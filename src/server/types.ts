@@ -1,6 +1,6 @@
 import type { WaitOptions } from '@src/core'
 import type { FrameLocator, Page } from 'playwright'
-import type { VitestPluginContext } from 'vitest/node'
+import type { TestCase, TestModule, TestSuite, VitestPluginContext } from 'vitest/node'
 
 /** Supplies the real Playwright page and tester frame to a native chooser command. */
 export interface ChooserContext {
@@ -214,6 +214,92 @@ export type UpgradeResult =
 	| { readonly claimed: true; readonly protocol: string | undefined }
 	| { readonly claimed: false; readonly status: number }
 
+/** Names the terminal display mode for live progress narration. */
+export type ProgressDisplayMode = 'auto' | 'tty' | 'line' | 'silent'
+
+/** Views the writable stream surface consumed by live progress narration. */
+export interface ProgressStreamInterface {
+	/** Reports whether the stream targets an interactive terminal. */
+	readonly isTTY?: boolean
+	/** Holds the visible column width of the terminal stream when known. */
+	readonly columns?: number
+	/**
+	 * Writes one formatted chunk to the underlying stream.
+	 *
+	 * @param chunk - The text to write.
+	 * @returns True if the stream accepted the chunk without backpressure; false otherwise.
+	 */
+	write(chunk: string): boolean
+}
+
+/** Configures a {@link ProgressNarrator} instance. */
+export interface ProgressNarratorOptions {
+	/** Selects the terminal output mode. Default: `'auto'`. */
+	readonly mode?: ProgressDisplayMode
+	/** Supplies the writable output stream. Default: `process.stderr`. */
+	readonly stream?: ProgressStreamInterface
+	/** Supplies environment variables read when resolving display mode and color. Default: `process.env`. */
+	readonly environment?: Readonly<Record<string, string | undefined>>
+	/** Sets the heartbeat interval in milliseconds for non-TTY line mode. Default: `10_000`. */
+	readonly heartbeat?: number
+	/** Sets the duration threshold in milliseconds above which a slow warning is printed. Default: `5_000`. */
+	readonly slow?: number
+}
+
+/** Configures a {@link ProgressReporter} instance. */
+export interface ProgressReporterOptions extends ProgressNarratorOptions {
+	/** Names an optional NDJSON output file path, overriding Vitest `outputFile.progress`. */
+	readonly file?: string
+	/** If `true`, records ordinary console output as `console` events in the NDJSON stream; if `false`, buffers it only for failure diagnostics. Default: `false`. */
+	readonly console?: boolean
+}
+
+/** Narrates live Vitest progress events to a terminal or line stream. */
+export interface ProgressNarratorInterface {
+	/**
+	 * Processes one progress event and writes any resulting live output or diagnostics.
+	 *
+	 * @param event - The progress event to narrate.
+	 */
+	narrate(event: ProgressEvent): void
+	/** Clears any active heartbeat timer and interactive status line, releasing resources. */
+	destroy(): void
+}
+
+/** Configures how {@link renderProgressFailure} formats buffered steps, console output, and styling. */
+export interface ProgressFailureOptions {
+	/** Supplies redacted console lines attached to the failed case. */
+	readonly console?: readonly string[]
+	/** Supplies recent journey steps attached to the failed case. */
+	readonly steps?: readonly string[]
+	/** Enables terminal styling on failure headings when true. */
+	readonly styled?: boolean
+}
+
+/** Configures how {@link renderProgressPulse} annotates active hooks and journey steps. */
+export interface ProgressPulseOptions {
+	/** Names the slowest active `beforeAll` or `afterAll` hook. */
+	readonly hook?: string
+	/** Names the most recent journey step on the slowest active case. */
+	readonly step?: string
+}
+
+/** Configures how {@link renderProgressSummary} formats terminal styling. */
+export interface ProgressSummaryOptions {
+	/** Enables terminal styling on the run summary state when true. */
+	readonly styled?: boolean
+}
+
+/** Filters console log writes routed through Vitest's `onConsoleLog` hook. */
+export type ProgressConsoleFilter = (
+	log: string,
+	type: 'stdout' | 'stderr',
+	entity: TestModule | TestCase | TestSuite | undefined,
+) => boolean | void
+
+/** Names the category a {@link ProgressSpanEvent} carries. */
+export type ProgressSpanCategory = 'journey' | 'harness' | 'annotation'
+
 /** Represents one error a progress line carries: its first message line and where it was thrown. */
 export interface ProgressError {
 	/** Holds the error's name and the first line of its message, stripped of terminal colour codes. */
@@ -224,6 +310,10 @@ export interface ProgressError {
 	 * no parsed stack.
 	 */
 	readonly location?: string
+	/** Holds the causal error's name and first message line when a serialized cause is present. */
+	readonly cause?: string
+	/** Holds the sanitized expected-versus-received diff when reported by Vitest. */
+	readonly diff?: string
 }
 
 /** Names one module a run starts, under the project that runs it, as one Vitest specification. */
@@ -315,6 +405,8 @@ export interface ProgressCaseEvent extends ProgressStamp {
 	 * Vitest reports no diagnostic.
 	 */
 	readonly start?: number
+	/** Holds how many times the case was retried. Omitted when zero. */
+	readonly retries?: number
 	/** Lists each error of a failed case. Absent unless the state is `failed`. */
 	readonly errors?: readonly ProgressError[]
 }
@@ -361,6 +453,64 @@ export interface ProgressEndEvent extends ProgressStamp {
 	readonly unhandled: readonly ProgressError[]
 }
 
+/** Represents a redacted console line recorded during a run. */
+export interface ProgressConsoleEvent extends ProgressStamp {
+	/** Names the line's event. */
+	readonly event: 'console'
+	/** Names the stream the line originated from. */
+	readonly stream: 'stdout' | 'stderr'
+	/** Holds the redacted message text. */
+	readonly text: string
+	/** Names the Vitest project when known. */
+	readonly project?: string
+	/** Holds the module path relative to the run's root when known. */
+	readonly module?: string
+	/** Holds Vitest's case id when known. */
+	readonly id?: string
+}
+
+/** Represents a journey, harness, or annotation span event emitted during a run. */
+export interface ProgressSpanEvent extends ProgressStamp {
+	/** Names the line's event. */
+	readonly event: 'span'
+	/** Names the span category. */
+	readonly category: ProgressSpanCategory
+	/** Holds the primary label for the span. */
+	readonly label: string
+	/** Holds the active phase name when present. */
+	readonly phase?: string
+	/** Holds the step description when present. */
+	readonly step?: string
+	/** Holds the span duration in milliseconds when measured. */
+	readonly duration?: number
+	/** Holds supplemental detail for the span when present. */
+	readonly detail?: string
+	/** Names the Vitest project when known. */
+	readonly project?: string
+	/** Holds the module path relative to the run's root when known. */
+	readonly module?: string
+	/** Holds Vitest's case id when known. */
+	readonly id?: string
+}
+
+/** Represents a periodic heartbeat snapshot emitted during a long run. */
+export interface ProgressHeartbeatEvent extends ProgressStamp {
+	/** Names the line's event. */
+	readonly event: 'heartbeat'
+	/** Counts the cases settled so far. */
+	readonly done: number
+	/** Counts the planned cases collected so far. */
+	readonly planned: number
+	/** Counts the passing cases so far. */
+	readonly passed: number
+	/** Counts the failing cases so far. */
+	readonly failed: number
+	/** Counts the active running cases. */
+	readonly active: number
+	/** Names the slowest active case or hook when one is running. */
+	readonly slowest?: string
+}
+
 /** Represents one line of a progress file, discriminated by `event`. */
 export type ProgressEvent =
 	| ProgressInitEvent
@@ -371,6 +521,9 @@ export type ProgressEvent =
 	| ProgressCancelEvent
 	| ProgressModuleEvent
 	| ProgressEndEvent
+	| ProgressConsoleEvent
+	| ProgressSpanEvent
+	| ProgressHeartbeatEvent
 
 /** Names a run's state as a reader sees it: `live` until its `end` line, then the end reason. */
 export type ProgressState = 'live' | ProgressEndReason
@@ -504,9 +657,9 @@ export interface ProgressPluginInterface {
 	/** Names the plugin to Vite. */
 	readonly name: string
 	/**
-	 * Adds a `ProgressReporter` to the run's reporters when `outputFile` names `progress`, and adds
-	 * nothing when no progress file is named or the reporters already hold a `ProgressReporter` from
-	 * any copy of this package.
+	 * Replaces `'default'` in `vitest.config.reporters` with `ProgressReporter`, or appends it when
+	 * explicit reporters run beside a progress file destination, adding nothing while
+	 * `vitest.config.reporters` already holds a `ProgressReporter` from any copy of this package.
 	 *
 	 * @remarks Mirrors the `configureVitest` hook of a Vitest plugin, which Vitest calls once per
 	 * project that carries the plugin and before it constructs the run's reporters.

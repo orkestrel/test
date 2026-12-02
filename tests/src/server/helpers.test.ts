@@ -2,6 +2,7 @@ import {
 	buildProgressText,
 	cleanupHeldProcess,
 	countSocketHandles,
+	createProgressStream,
 	overrideTemporaryDirectory,
 	probePermissionHold,
 	PROGRESS_BAIL_EVENTS,
@@ -14,6 +15,7 @@ import type { Duplex } from 'node:stream'
 import type {
 	ProgressCancelEvent,
 	ProgressCaseEvent,
+	ProgressConsoleFilter,
 	ProgressEndEvent,
 	ProgressInitEvent,
 } from '@src/server'
@@ -60,8 +62,10 @@ import {
 	executeNodeScript,
 	extractProgressError,
 	extractProgressEvents,
+	filterProgressConsole,
 	filterProgressEvents,
 	hasScratchPath,
+	installProgressConsole,
 	isExcluded,
 	isRunning,
 	matchesIdentity,
@@ -77,12 +81,18 @@ import {
 	readInventory,
 	readLoopClock,
 	readProgress,
+	redactProgressText,
 	removeTree,
 	renderDuration,
 	renderProgress,
+	renderProgressFailure,
+	renderProgressPulse,
+	renderProgressSummary,
 	requestUpgrade,
 	requireContained,
 	resolveContained,
+	wrapProgressConsole,
+	resolveProgressMode,
 	supportsCase,
 	supportsMode,
 	terminateChild,
@@ -1911,6 +1921,73 @@ describe('extractProgressError', () => {
 		const error = extractProgressError({ name: 'TypeError', message: 'broken', stacks: [] }, root)
 		expect(error).toEqual({ message: 'TypeError: broken' })
 		expect(Object.hasOwn(error, 'location')).toBe(false)
+		expect(Object.hasOwn(error, 'cause')).toBe(false)
+		expect(Object.hasOwn(error, 'diff')).toBe(false)
+	})
+
+	it('extracts serialized cause message and cause location fallback when outer stacks sit in node_modules', () => {
+		const error = extractProgressError(
+			{
+				name: 'Error',
+				message: 'Failed to import test file tests/isolation.test.ts',
+				stacks: [
+					{
+						method: 'import',
+						file: join(root, 'node_modules', 'vitest', 'run.js'),
+						line: 1,
+						column: 1,
+					},
+				],
+				cause: {
+					name: 'Error',
+					message: 'The tester page is not cross-origin isolated\nsecond line',
+					stacks: [
+						{ method: 'boot', file: join(root, 'tests', 'setupIsolation.ts'), line: 18, column: 3 },
+					],
+				},
+			},
+			root,
+		)
+		expect(error).toStrictEqual({
+			message: 'Error: Failed to import test file tests/isolation.test.ts',
+			location: 'tests/setupIsolation.ts:18:3',
+			cause: 'Error: The tester page is not cross-origin isolated',
+		})
+	})
+
+	it('extracts and caps diffs, falls back to expected and actual, and strips control codes', () => {
+		const manyLines = Array.from({ length: 45 }, (_, index) => `+ line ${index + 1}`).join('\r\n')
+		const capped = extractProgressError(
+			{
+				message: 'AssertionError',
+				diff: `\u001b[32m${manyLines}\u001b[39m\n\n`,
+			},
+			root,
+		)
+		expect(capped.diff).not.toContain('\r')
+		expect(capped.diff).not.toContain('\u001b[')
+		expect(capped.diff).toContain('+ line 40')
+		expect(capped.diff).toContain('... (+5 lines)')
+		expect(capped.diff).not.toContain('+ line 41')
+
+		const fallback = extractProgressError(
+			{
+				message: 'expected match',
+				expected: '{ bare: true }',
+				actual: '{ bare: false }',
+			},
+			root,
+		)
+		expect(fallback.diff).toBe('- Expected\n{ bare: true }\n+ Received\n{ bare: false }')
+
+		const characterCapped = extractProgressError(
+			{
+				message: 'long diff',
+				diff: 'x'.repeat(3_000),
+			},
+			root,
+		)
+		expect(characterCapped.diff).toHaveLength(2_400)
 	})
 })
 
@@ -2018,12 +2095,12 @@ describe('extractProgressEvents', () => {
 		expect(() => extractProgressEvents('{"event":"init"}\n')).toThrow(
 			'Progress record 1 is not a progress event: {"event":"init"}',
 		)
-		expect(() => extractProgressEvents('{\n')).toThrow('Invalid JSON on line 1')
+		expect(() => extractProgressEvents('{\n')).toThrow('NDJSON line is not valid JSON')
 		expect(() =>
 			extractProgressEvents(
-				buildProgressText([{ event: 'init', version: 2, wall: 1, bail: 0, time: 0, pid: 1 }]),
+				buildProgressText([{ event: 'init', version: 1, wall: 1, bail: 0, time: 0, pid: 1 }]),
 			),
-		).toThrow('Progress record 1 follows format version 2; this reader reads version 1')
+		).toThrow('Progress record 1 follows format version 1; this reader reads version 2')
 	})
 })
 
@@ -2117,7 +2194,7 @@ describe('computeProgressRun', () => {
 	it('counts the failures up to the bail setting as causes, whatever the cancel order', () => {
 		const init: ProgressInitEvent = {
 			event: 'init',
-			version: 1,
+			version: 2,
 			wall: PROGRESS_WALL,
 			bail: 2,
 			time: 0,
@@ -2158,7 +2235,7 @@ describe('computeProgressRun', () => {
 	it('marks a failure that ended after the cancel as AFTER-BAIL even when its line came first', () => {
 		const init: ProgressInitEvent = {
 			event: 'init',
-			version: 1,
+			version: 2,
 			wall: PROGRESS_WALL,
 			bail: 1,
 			time: 0,
@@ -2603,5 +2680,198 @@ describe('terminateChild', () => {
 		const live = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'])
 		await terminateChild(live)
 		expect(live.exitCode !== null || live.signalCode !== null).toBe(true)
+	})
+})
+
+describe('resolveProgressMode', () => {
+	it('selects tty only when auto resolves over an interactive non-CI non-dumb terminal', () => {
+		const { stream: tty } = createProgressStream({ isTTY: true })
+		const { stream: pipe } = createProgressStream({ isTTY: false })
+		expect(resolveProgressMode('auto', tty, {})).toBe('tty')
+		expect(resolveProgressMode(undefined, tty, {})).toBe('tty')
+		expect(resolveProgressMode('auto', tty, { CI: 'true' })).toBe('line')
+		expect(resolveProgressMode('auto', tty, { TERM: 'dumb' })).toBe('line')
+		expect(resolveProgressMode('auto', pipe, {})).toBe('line')
+		expect(resolveProgressMode('tty', pipe, { CI: 'true' })).toBe('tty')
+		expect(resolveProgressMode('line', tty, {})).toBe('line')
+		expect(resolveProgressMode('silent', tty, {})).toBe('silent')
+	})
+})
+
+describe('redactProgressText', () => {
+	it('strips control codes and redacts bearer tokens, URL credentials, and secret assignments', () => {
+		expect(redactProgressText('\u001b[31mred\u001b[0m\u0007')).toBe('red')
+		expect(redactProgressText('fake\rspoof\nsecond')).toBe('fake spoof\nsecond')
+		expect(redactProgressText('a\r\nb')).toBe('a\nb')
+		expect(redactProgressText('Authorization: Bearer secret-value-123')).toBe(
+			'Authorization: Bearer [REDACTED]',
+		)
+		expect(redactProgressText('https://alice:hunter2@example.com/path')).toBe(
+			'https://[REDACTED]:[REDACTED]@example.com/path',
+		)
+		expect(redactProgressText('apiKey=my-secret-value token=abc123')).toBe(
+			'apiKey=[REDACTED] token=[REDACTED]',
+		)
+		expect(redactProgressText('leaked ghp_1234567890abcdef token')).toBe('leaked [REDACTED] token')
+	})
+})
+
+describe('filterProgressConsole', () => {
+	it('drops trace frames while keeping mixed user lines and passing ordinary logs through', () => {
+		expect(
+			filterProgressConsole(
+				'\u0000orkestrel:trace:{"category":"journey","label":"start","time":0}\n',
+			),
+		).toBeUndefined()
+		expect(
+			filterProgressConsole(
+				'before\n\u0000orkestrel:trace:{"category":"journey","label":"click","time":5}\nafter',
+			),
+		).toBe('before\nafter')
+		expect(filterProgressConsole('plain user output\n')).toBe('plain user output\n')
+	})
+})
+
+describe('wrapProgressConsole', () => {
+	it('suppresses trace-only payloads and forwards stripped non-trace content to previous handlers', () => {
+		const seen: string[] = []
+		const wrapped = wrapProgressConsole((log) => {
+			seen.push(log)
+			return !log.includes('muted')
+		})
+		expect(
+			wrapped(
+				'\u0000orkestrel:trace:{"category":"journey","label":"start","time":0}',
+				'stdout',
+				undefined,
+			),
+		).toBe(false)
+		expect(seen).toStrictEqual([])
+		expect(
+			wrapped(
+				'kept\n\u0000orkestrel:trace:{"category":"journey","label":"click","time":5}\nmuted',
+				'stdout',
+				undefined,
+			),
+		).toBe(false)
+		expect(seen).toStrictEqual(['kept\nmuted'])
+	})
+})
+
+describe('installProgressConsole', () => {
+	it('installs the branded trace filter at most once on a Vitest config object', () => {
+		const config: { onConsoleLog?: ProgressConsoleFilter } = Object.assign(
+			{},
+			{ onConsoleLog: (log: string) => log !== 'drop-me' },
+		)
+		installProgressConsole(config)
+		const first = config.onConsoleLog
+		installProgressConsole(config)
+		expect(config.onConsoleLog).toBe(first)
+		expect(
+			first?.(
+				'\u0000orkestrel:trace:{"category":"journey","label":"start","time":0}',
+				'stdout',
+				undefined,
+			),
+		).toBe(false)
+		expect(first?.('drop-me', 'stdout', undefined)).toBe(false)
+		expect(first?.('keep-me', 'stdout', undefined)).toBe(true)
+	})
+})
+
+describe('renderProgressFailure', () => {
+	it('formats failure relation, redacted error, location, journey steps, and console lines', () => {
+		const rendered = renderProgressFailure(
+			{
+				project: 'browser\rspoof\nproj',
+				module: 'app\r.test.ts',
+				name: 'submits\r\nform',
+				time: 5_000,
+				relation: 'first',
+				error: {
+					message: 'Error: Bearer secret-token\rspoof\nline2',
+					location: 'app.test.ts:12:4\rspoof',
+					cause: 'Error: inner cause\rspoof',
+					diff: '- Expected\n+ Received: Bearer hidden-secret\rspoof',
+				},
+			},
+			{
+				steps: ['[auth] click Save -> pending\rspoof'],
+				console: ['token=my-secret\rspoof'],
+				styled: false,
+			},
+		)
+		expect(rendered).not.toContain('\r')
+		expect(rendered).not.toContain('hidden-secret')
+		expect(rendered).toContain('  FIRST 0m05s  [browser spoof proj] app .test.ts > submits form')
+		expect(rendered).toContain('    Error: Bearer [REDACTED] spoof line2')
+		expect(rendered).toContain('    at app.test.ts:12:4 spoof')
+		expect(rendered).toContain('    caused by: Error: inner cause spoof')
+		expect(rendered).toContain('    - Expected')
+		expect(rendered).toContain('    + Received: Bearer [REDACTED] spoof')
+		expect(rendered).toContain('      [auth] click Save -> pending spoof')
+		expect(rendered).toContain('      token=[REDACTED] spoof')
+		expect(rendered).not.toContain('\u001b[')
+	})
+})
+
+describe('renderProgressPulse', () => {
+	it('formats heartbeat counts, slowest case, active hook, and recent step', () => {
+		const line = renderProgressPulse(
+			{
+				event: 'heartbeat',
+				done: 4,
+				planned: 10,
+				passed: 3,
+				failed: 1,
+				active: 2,
+				slowest: '[unit] slow\rtest\nline',
+				time: 10_000,
+				pid: 1,
+			},
+			{ hook: 'beforeAll\rsetup', step: '[nav] click\nOpen' },
+		)
+		expect(line).not.toContain('\r')
+		expect(line).not.toContain('\n')
+		expect(line).toBe(
+			'[0m10s] | 4/10 done | (3 passed, 1 failed, 2 active) | slowest: [unit] slow test line | hook: beforeAll setup | step: [nav] click Open',
+		)
+	})
+})
+
+describe('renderProgressSummary', () => {
+	it('formats final run state, project totals, duration, and overhead', () => {
+		const line = renderProgressSummary({
+			pid: 1,
+			wall: 1_000,
+			state: 'passed',
+			bail: 0,
+			elapsed: 65_000,
+			done: 3,
+			planned: 3,
+			exact: true,
+			rate: 2.7,
+			remaining: undefined,
+			projects: [
+				{
+					name: 'unit',
+					planned: 3,
+					done: 3,
+					passed: 2,
+					failed: 0,
+					skipped: 1,
+					pending: 0,
+					modules: 1,
+					collected: 1,
+				},
+			],
+			running: [],
+			cancel: undefined,
+			failures: [],
+			overhead: 2.5,
+			unhandled: [],
+		})
+		expect(line).toBe('PASSED 3/3 (2 passed, 0 failed, 1 skipped) in 1m05s (overhead 2.5 ms)')
 	})
 })

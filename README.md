@@ -10,7 +10,8 @@ states that rule, what it excluded, and the one door the journey layer came thro
 here runs in production code. Part of the `@orkestrel` line.
 
 This package runtime-depends on `@orkestrel/contract` for the outcome type `retryUntil` reads
-internally and for the guards every environment narrows with. That type is not re-exported. No
+internally and for the guards every environment narrows with, and internally uses `@orkestrel/console`,
+`@orkestrel/markdown`, and `@orkestrel/ndjson`. Nothing from any of them is re-exported. No
 exported signature names an `@orkestrel/*` type. Both rules exist for one reason: a test helper
 hands its types straight into the consumer's assertions, and a second copy of a package inside its
 own repository makes the compiler read one type as two.
@@ -113,8 +114,8 @@ Object.keys(sources)
 //  'src/core/matrices/constants.ts', 'src/core/matrices/helpers.ts', 'src/core/matrices/index.ts', 'src/core/matrices/parsers.ts',
 //  'src/core/matrices/types.ts', 'src/core/types.ts', 'src/core/validators.ts', 'src/server/Loopback.ts', 'src/server/constants.ts',
 //  'src/server/factories.ts', 'src/server/helpers.ts', 'src/server/index.ts', 'src/server/matrices/helpers.ts',
-//  'src/server/matrices/index.ts', 'src/server/plugins.ts', 'src/server/reporters/ProgressReporter.ts',
-//  'src/server/types.ts', 'src/server/validators.ts']
+//  'src/server/matrices/index.ts', 'src/server/plugins.ts', 'src/server/reporters/ProgressNarrator.ts',
+//  'src/server/reporters/ProgressReporter.ts', 'src/server/types.ts', 'src/server/validators.ts']
 
 // The keys are paths; the values are the file contents.
 sources['src/core/index.ts']

@@ -1,6 +1,6 @@
 {
 	"name": "@orkestrel/test",
-	"version": "0.0.50",
+	"version": "0.0.51",
 	"description": "The test helpers the Orkestrel fleet repeats — a call recorder, a real delay, JSON and async collectors, an owned scratch directory with a source-file walker, and a browser journey layer that drives real interfaces by role and accessible name. Part of the @orkestrel line.",
 	"keywords": [],
 	"homepage": "https://github.com/orkestrel/test#readme",
@@ -85,8 +85,10 @@
 		"test:tree": "vitest run --config vite.config.ts --no-cache --reporter=dot --project tree"
 	},
 	"dependencies": {
+		"@orkestrel/console": "^0.0.25",
 		"@orkestrel/contract": "^0.0.28",
-		"@orkestrel/markdown": "^0.0.26"
+		"@orkestrel/markdown": "^0.0.26",
+		"@orkestrel/ndjson": "^0.0.21"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.60.2",

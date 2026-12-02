@@ -2,18 +2,25 @@ import type { BigIntStats } from 'node:fs'
 import type { Socket } from 'node:net'
 import type { ChooserRequest, WaitOptions } from '@src/core'
 import type { FileChooser, Page } from 'playwright'
-import type { SerializedError } from 'vitest/node'
+import type { SerializedError, TestCase, TestModule, TestSuite } from 'vitest/node'
 import type {
 	ChildHandle,
 	ChooserContext,
 	InventoryOptions,
 	NodeScriptOptions,
 	NodeScriptResult,
+	ProgressConsoleFilter,
+	ProgressDisplayMode,
 	ProgressError,
 	ProgressEvent,
 	ProgressFailure,
+	ProgressFailureOptions,
+	ProgressHeartbeatEvent,
 	ProgressProject,
+	ProgressPulseOptions,
 	ProgressRun,
+	ProgressStreamInterface,
+	ProgressSummaryOptions,
 	ScratchIdentity,
 	ScratchInterface,
 	UpgradeOptions,
@@ -44,12 +51,27 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
-import { attempt, holds, isInteger, isNumber, isObject, isString } from '@orkestrel/contract'
-import { checkBounds, decodeJSONLines, waitForDelay, waitForEvent } from '@src/core'
+import { createStyler, strip, stripControls } from '@orkestrel/console'
+import {
+	attempt,
+	holds,
+	isArray,
+	isInteger,
+	isNumber,
+	isObject,
+	isRecord,
+	isString,
+} from '@orkestrel/contract'
+import { createNDJSONParser } from '@orkestrel/ndjson'
+import { checkBounds, waitForDelay, waitForEvent } from '@src/core'
 import {
 	PROGRESS_BRAND,
+	PROGRESS_CONSOLE_BRAND,
+	PROGRESS_DIFF_LIMIT,
+	PROGRESS_DIFF_LINES,
 	PROGRESS_LABELS,
 	PROGRESS_MESSAGE_LIMIT,
+	PROGRESS_TRACE_PREFIX,
 	PROGRESS_VERSION,
 	REMOVE_TREE_MAX_ATTEMPTS,
 	REMOVE_TREE_RETRY_DELAY_MS,
@@ -1067,15 +1089,62 @@ export function extractProgressError(error: SerializedError, root: string): Prog
 	const [line = ''] = stripVTControlCharacters(`${error.name ?? 'Error'}: ${error.message}`).split(
 		/\r?\n/u,
 	)
-	const message = line.slice(0, PROGRESS_MESSAGE_LIMIT)
+	const message = line.replaceAll('\r', '').slice(0, PROGRESS_MESSAGE_LIMIT)
+	const causeRecord = isRecord(error.cause) ? error.cause : undefined
+	const cause =
+		causeRecord !== undefined && isString(causeRecord.message)
+			? stripVTControlCharacters(
+					`${isString(causeRecord.name) ? causeRecord.name : 'Error'}: ${causeRecord.message}`,
+				)
+					.split(/\r?\n/u)[0]
+					?.replaceAll('\r', '')
+					.slice(0, PROGRESS_MESSAGE_LIMIT)
+			: undefined
+	const causeFrames =
+		causeRecord !== undefined && isArray(causeRecord.stacks)
+			? causeRecord.stacks.flatMap((entry) =>
+					isRecord(entry) && isString(entry.file) && isNumber(entry.line) && isNumber(entry.column)
+						? [{ file: entry.file, line: entry.line, column: entry.column }]
+						: [],
+				)
+			: []
 	const frame =
-		error.stacks?.find((stack) => !stack.file.includes('node_modules')) ?? error.stacks?.[0]
-	return frame === undefined
-		? { message }
-		: {
-				message,
-				location: `${normalizeProgressPath(frame.file, root)}:${frame.line}:${frame.column}`,
-			}
+		error.stacks?.find((stack) => !stack.file.includes('node_modules')) ??
+		causeFrames.find((stack) => !stack.file.includes('node_modules')) ??
+		error.stacks?.[0] ??
+		causeFrames[0]
+	const rawDiff =
+		isString(error.diff) && error.diff.length > 0
+			? error.diff
+			: isString(error.expected) || isString(error.actual)
+				? `- Expected\n${isString(error.expected) ? error.expected : ''}\n+ Received\n${isString(error.actual) ? error.actual : ''}`
+				: undefined
+	const trimmedDiffLines =
+		rawDiff === undefined
+			? []
+			: stripVTControlCharacters(rawDiff).replaceAll('\r\n', '\n').replaceAll('\r', '').split('\n')
+	const lastDiffLine = trimmedDiffLines.findLastIndex((entry) => entry.length > 0)
+	const nonEmptyDiffLines = lastDiffLine < 0 ? [] : trimmedDiffLines.slice(0, lastDiffLine + 1)
+	const diff =
+		nonEmptyDiffLines.length === 0
+			? undefined
+			: (nonEmptyDiffLines.length > PROGRESS_DIFF_LINES
+					? [
+							...nonEmptyDiffLines.slice(0, PROGRESS_DIFF_LINES),
+							`... (+${nonEmptyDiffLines.length - PROGRESS_DIFF_LINES} lines)`,
+						]
+					: nonEmptyDiffLines
+				)
+					.join('\n')
+					.slice(0, PROGRESS_DIFF_LIMIT)
+	return {
+		message,
+		...(frame === undefined
+			? {}
+			: { location: `${normalizeProgressPath(frame.file, root)}:${frame.line}:${frame.column}` }),
+		...(cause === undefined ? {} : { cause }),
+		...(diff === undefined || diff.length === 0 ? {} : { diff }),
+	}
 }
 
 /**
@@ -1200,19 +1269,21 @@ export function filterProgressEvents<TName extends ProgressEvent['event']>(
  * ```
  */
 export function extractProgressEvents(text: string): readonly ProgressEvent[] {
-	return decodeJSONLines(text.slice(0, text.lastIndexOf('\n') + 1)).map((value, index) => {
-		if (!isProgressEvent(value)) {
-			throw new Error(
-				`Progress record ${index + 1} is not a progress event: ${JSON.stringify(value)?.slice(0, 200)}`,
-			)
-		}
-		if (value.event === 'init' && value.version !== PROGRESS_VERSION) {
-			throw new Error(
-				`Progress record ${index + 1} follows format version ${value.version}; this reader reads version ${PROGRESS_VERSION}`,
-			)
-		}
-		return value
-	})
+	return createNDJSONParser()
+		.parse(text)
+		.map((value, index) => {
+			if (!isProgressEvent(value)) {
+				throw new Error(
+					`Progress record ${index + 1} is not a progress event: ${JSON.stringify(value)?.slice(0, 200)}`,
+				)
+			}
+			if (value.event === 'init' && value.version !== PROGRESS_VERSION) {
+				throw new Error(
+					`Progress record ${index + 1} follows format version ${value.version}; this reader reads version ${PROGRESS_VERSION}`,
+				)
+			}
+			return value
+		})
 }
 
 /**
@@ -1423,6 +1494,299 @@ export function readProgress(path: string, now: number = Date.now()): readonly P
 export function renderDuration(milliseconds: number): string {
 	const seconds = Number.isFinite(milliseconds) ? Math.max(0, Math.floor(milliseconds / 1000)) : 0
 	return `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, '0')}s`
+}
+
+/**
+ * Resolves the effective terminal display mode from an explicit mode, stream capability, and
+ * environment variables.
+ *
+ * @param mode - The requested display mode, or `undefined` for `'auto'`.
+ * @param stream - The output stream target.
+ * @param environment - The environment record checked for `CI` and `TERM`.
+ * @returns `'tty'`, `'line'`, or `'silent'`.
+ *
+ * @example
+ * ```ts
+ * import { resolveProgressMode } from '@orkestrel/test/server'
+ *
+ * resolveProgressMode('auto', { isTTY: true, write: () => true }, {}) // 'tty'
+ * resolveProgressMode('auto', { isTTY: true, write: () => true }, { CI: 'true' }) // 'line'
+ * ```
+ */
+export function resolveProgressMode(
+	mode: ProgressDisplayMode | undefined,
+	stream: ProgressStreamInterface,
+	environment: Readonly<Record<string, string | undefined>>,
+): Exclude<ProgressDisplayMode, 'auto'> {
+	if (mode === 'silent' || mode === 'tty' || mode === 'line') return mode
+	return stream.isTTY === true && environment.CI === undefined && environment.TERM !== 'dumb'
+		? 'tty'
+		: 'line'
+}
+
+/**
+ * Strips terminal control sequences and redacts bearer tokens, URL credentials, and common secret
+ * assignments from progress output text.
+ *
+ * @param text - The raw text to sanitize.
+ * @returns Plain sanitized text safe for logs and terminal output.
+ *
+ * @example
+ * ```ts
+ * import { redactProgressText } from '@orkestrel/test/server'
+ *
+ * redactProgressText('Authorization: Bearer secret-token') // 'Authorization: Bearer [REDACTED]'
+ * ```
+ */
+export function redactProgressText(text: string): string {
+	return stripControls(strip(text))
+		.replaceAll('\r\n', '\n')
+		.replaceAll('\r', ' ')
+		.replaceAll(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/giu, '$1 [REDACTED]')
+		.replaceAll(/(https?:\/\/)([^/\s:@]+):([^@\s/]+)@/giu, '$1[REDACTED]:[REDACTED]@')
+		.replaceAll(
+			/(\b(?:api[-_]?key|auth[-_]?token|access[-_]?token|refresh[-_]?token|client[-_]?secret|password|passwd|secret|token|authorization)\s*[:=]\s*)(?!(?:Bearer|Basic)\b)(?:"[^"]*"|'[^']*'|[^\s,;]+)/giu,
+			'$1[REDACTED]',
+		)
+		.replaceAll(
+			/\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|npm_[A-Za-z0-9]{12,})\b/gu,
+			'[REDACTED]',
+		)
+}
+
+/**
+ * Strips `PROGRESS_TRACE_PREFIX` lines from a Vitest console payload while keeping ordinary user lines.
+ *
+ * @param log - The raw console payload delivered to Vitest's `onConsoleLog` hook.
+ * @returns The remaining non-trace text, or `undefined` when only trace lines or empty trailing separators remain.
+ *
+ * @example
+ * ```ts
+ * import { filterProgressConsole } from '@orkestrel/test/server'
+ *
+ * filterProgressConsole('\u0000orkestrel:trace:{"category":"journey","label":"start","time":0}\n') // undefined
+ * filterProgressConsole('hello\n\u0000orkestrel:trace:{"category":"journey","label":"start","time":0}\nworld') // 'hello\nworld'
+ * ```
+ */
+export function filterProgressConsole(log: string): string | undefined {
+	const lines = log.split(/\r?\n/u)
+	if (!lines.some((line) => line.startsWith(PROGRESS_TRACE_PREFIX))) return log
+	const kept = lines.filter((line) => !line.startsWith(PROGRESS_TRACE_PREFIX))
+	if (kept.every((line) => line.length === 0)) return undefined
+	return kept.join('\n')
+}
+
+/**
+ * Wraps an optional Vitest `onConsoleLog` handler so browser trace frames are stripped and suppressed.
+ *
+ * @param previous - Optional caller `onConsoleLog` handler consulted with any remaining non-trace text.
+ * @returns A branded console filter compatible with Vitest's `config.onConsoleLog` hook.
+ *
+ * @example
+ * ```ts
+ * import { wrapProgressConsole } from '@orkestrel/test/server'
+ *
+ * const filter = wrapProgressConsole()
+ * filter('\u0000orkestrel:trace:{"category":"journey","label":"start","time":0}', 'stdout', undefined) // false
+ * ```
+ */
+export function wrapProgressConsole(previous?: ProgressConsoleFilter): ProgressConsoleFilter {
+	return Object.defineProperty(
+		(
+			log: string,
+			type: 'stdout' | 'stderr',
+			entity: TestModule | TestCase | TestSuite | undefined,
+		) => {
+			const filtered = filterProgressConsole(log)
+			if (filtered === undefined) return false
+			return previous?.(filtered, type, entity)
+		},
+		PROGRESS_CONSOLE_BRAND,
+		{ value: true },
+	)
+}
+
+/**
+ * Installs the branded trace-suppressing `onConsoleLog` filter onto a Vitest configuration once.
+ *
+ * @param config - The Vitest configuration object carrying `onConsoleLog`.
+ *
+ * @example
+ * ```ts
+ * import { installProgressConsole } from '@orkestrel/test/server'
+ *
+ * const config: { onConsoleLog?: () => boolean } = {}
+ * installProgressConsole(config)
+ * ```
+ */
+export function installProgressConsole(config: { onConsoleLog?: ProgressConsoleFilter }): void {
+	const existing = config.onConsoleLog
+	if (existing !== undefined && Object.hasOwn(existing, PROGRESS_CONSOLE_BRAND)) return
+	config.onConsoleLog = wrapProgressConsole(existing)
+}
+
+/**
+ * Renders one immediate failure diagnostic block with relation label, error location, buffered
+ * console lines, and recent journey steps.
+ *
+ * @param failure - The failure record to render.
+ * @param options - Optional buffered console lines, recent journey steps, and styling toggle.
+ * @returns The formatted diagnostic block without a trailing newline.
+ *
+ * @example
+ * ```ts
+ * import { renderProgressFailure } from '@orkestrel/test/server'
+ *
+ * renderProgressFailure({
+ * 	project: 'unit',
+ * 	module: 'a.test.ts',
+ * 	name: 'fails',
+ * 	time: 1_000,
+ * 	relation: 'first',
+ * 	error: { message: 'Error: boom', location: 'a.test.ts:1:1' },
+ * })
+ * ```
+ */
+export function renderProgressFailure(
+	failure: ProgressFailure,
+	options?: ProgressFailureOptions,
+): string {
+	const styler = createStyler({ enabled: options?.styled === true })
+	const label = styler.red.bold(PROGRESS_LABELS[failure.relation])
+	const project = redactProgressText(failure.project).replaceAll(/\n+/gu, ' ')
+	const rawTarget =
+		failure.name === undefined ? failure.module : `${failure.module} > ${failure.name}`
+	const target = redactProgressText(rawTarget).replaceAll(/\n+/gu, ' ')
+	const lines = [
+		`  ${label} ${renderDuration(failure.time)}  [${project}] ${target}`,
+		...(failure.error === undefined
+			? ['    (no error recorded)']
+			: [
+					`    ${redactProgressText(failure.error.message).replaceAll(/\n+/gu, ' ')}`,
+					...(failure.error.location === undefined
+						? []
+						: [`    at ${redactProgressText(failure.error.location).replaceAll(/\n+/gu, ' ')}`]),
+					...(failure.error.cause === undefined
+						? []
+						: [
+								`    caused by: ${redactProgressText(failure.error.cause).replaceAll(/\r?\n+/gu, ' ')}`,
+							]),
+					...(failure.error.diff === undefined
+						? []
+						: failure.error.diff
+								.split('\n')
+								.map((line) => `    ${redactProgressText(line).replaceAll(/\r/gu, '')}`)),
+				]),
+		...(options?.steps !== undefined && options.steps.length > 0
+			? [
+					'    steps:',
+					...options.steps.map(
+						(step) => `      ${redactProgressText(step).replaceAll(/\n+/gu, ' ')}`,
+					),
+				]
+			: []),
+		...(options?.console !== undefined && options.console.length > 0
+			? [
+					'    console:',
+					...options.console.map(
+						(line) => `      ${redactProgressText(line).replaceAll(/\n+/gu, ' ')}`,
+					),
+				]
+			: []),
+	]
+	return lines.join('\n')
+}
+
+/**
+ * Renders one periodic heartbeat pulse line from a live progress snapshot.
+ *
+ * @param heartbeat - The heartbeat counts and slowest active label.
+ * @param options - Optional active hook and recent journey step context.
+ * @returns A single plain ASCII line without a trailing newline.
+ *
+ * @example
+ * ```ts
+ * import { renderProgressPulse } from '@orkestrel/test/server'
+ *
+ * renderProgressPulse({
+ * 	event: 'heartbeat',
+ * 	done: 3,
+ * 	planned: 10,
+ * 	passed: 3,
+ * 	failed: 0,
+ * 	active: 1,
+ * 	slowest: 'saves form',
+ * 	time: 10_000,
+ * 	pid: 1,
+ * })
+ * ```
+ */
+export function renderProgressPulse(
+	heartbeat: ProgressHeartbeatEvent,
+	options?: ProgressPulseOptions,
+): string {
+	const parts = [
+		`[${renderDuration(heartbeat.time)}]`,
+		`${heartbeat.done}/${heartbeat.planned} done`,
+		`(${heartbeat.passed} passed, ${heartbeat.failed} failed, ${heartbeat.active} active)`,
+	]
+	if (heartbeat.slowest !== undefined) {
+		parts.push(`slowest: ${redactProgressText(heartbeat.slowest).replaceAll(/\n+/gu, ' ')}`)
+	}
+	if (options?.hook !== undefined) {
+		parts.push(`hook: ${redactProgressText(options.hook).replaceAll(/\n+/gu, ' ')}`)
+	}
+	if (options?.step !== undefined) {
+		parts.push(`step: ${redactProgressText(options.step).replaceAll(/\n+/gu, ' ')}`)
+	}
+	return parts.join(' | ')
+}
+
+/**
+ * Renders the final summary line for a completed or live progress run, including reporter overhead.
+ *
+ * @param run - The progress run summary to format.
+ * @param options - Optional styling toggle.
+ * @returns The formatted summary text without a trailing newline.
+ *
+ * @example
+ * ```ts
+ * import { renderProgressSummary } from '@orkestrel/test/server'
+ *
+ * renderProgressSummary({
+ * 	pid: 1,
+ * 	wall: 1_000,
+ * 	state: 'passed',
+ * 	bail: 0,
+ * 	elapsed: 2_000,
+ * 	done: 2,
+ * 	planned: 2,
+ * 	exact: true,
+ * 	rate: 60,
+ * 	remaining: undefined,
+ * 	projects: [],
+ * 	running: [],
+ * 	cancel: undefined,
+ * 	failures: [],
+ * 	overhead: 1.5,
+ * 	unhandled: [],
+ * })
+ * ```
+ */
+export function renderProgressSummary(run: ProgressRun, options?: ProgressSummaryOptions): string {
+	const styler = createStyler({ enabled: options?.styled === true })
+	const rawState = run.state.toUpperCase()
+	const state =
+		run.state === 'passed'
+			? styler.green.bold(rawState)
+			: run.state === 'failed' || run.state === 'interrupted'
+				? styler.red.bold(rawState)
+				: styler.cyan.bold(rawState)
+	const passed = run.projects.reduce((total, project) => total + project.passed, 0)
+	const failed = run.projects.reduce((total, project) => total + project.failed, 0)
+	const skipped = run.projects.reduce((total, project) => total + project.skipped, 0)
+	const overhead = run.overhead === undefined ? '' : ` (overhead ${run.overhead} ms)`
+	return `${state} ${run.done}/${run.planned} (${passed} passed, ${failed} failed, ${skipped} skipped) in ${renderDuration(run.elapsed)}${overhead}`
 }
 
 /**

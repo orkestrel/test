@@ -18,9 +18,11 @@ import {
 
 describe('ProgressReporter', () => {
 	it('writes one stamped line per run event, from init to end', { timeout: 60_000 }, async () => {
-		const { progress } = await recordProgressRun({ reporters: [new ProgressReporter()] })
+		const { progress } = await recordProgressRun({
+			reporters: [new ProgressReporter({ mode: 'silent' })],
+		})
 		const events = extractProgressEvents(progress ?? '')
-		expect(events.at(0)).toMatchObject({ event: 'init', version: 1, bail: 0 })
+		expect(events.at(0)).toMatchObject({ event: 'init', version: 2, bail: 0 })
 		expect(events.at(-1)).toMatchObject({ event: 'end', reason: 'failed', unhandled: [] })
 		expect(events.every((event) => event.pid === process.pid && event.time >= 0)).toBe(true)
 		expect(filterProgressEvents(events, 'start').at(0)?.specifications).toEqual(
@@ -228,13 +230,187 @@ describe('ProgressReporter', () => {
 		},
 	)
 
-	it('refuses to initialize without an outputFile.progress path', { timeout: 60_000 }, async () => {
-		await expect(
-			recordProgressRun({ reporters: [new ProgressReporter()], named: false }),
-		).rejects.toThrow(
-			'ProgressReporter writes no file: pass --outputFile.progress=<file>, or set outputFile: { progress: <file> } in the test config',
-		)
-	})
+	it(
+		'narrates to its stream without an outputFile.progress path and records annotations and hooks',
+		{
+			timeout: 60_000,
+		},
+		async () => {
+			const chunks: string[] = []
+			const { progress } = await recordProgressRun({
+				reporters: [
+					new ProgressReporter({
+						mode: 'line',
+						heartbeat: 0,
+						stream: { write: (chunk) => chunks.push(chunk) > 0 },
+					}),
+				],
+				named: false,
+			})
+			expect(progress).toBeUndefined()
+			const output = chunks.join('')
+			expect(output).toContain('collected 5 cases across 1 project')
+			expect(output).toContain('FIRST ')
+			expect(output).toContain('Error: planted failure')
+			expect(output).toContain('FAILED 5/5 (4 passed, 1 failed, 0 skipped)')
+		},
+	)
+
+	it(
+		'intercepts trace frames, annotations, and beforeAll hooks into NDJSON span events',
+		{
+			timeout: 60_000,
+		},
+		async () => {
+			const chunks: string[] = []
+			const { progress } = await recordProgressRun({
+				reporters: [
+					new ProgressReporter({
+						mode: 'line',
+						heartbeat: 0,
+						console: true,
+						stream: { write: (chunk) => chunks.push(chunk) > 0 },
+					}),
+				],
+				modules: {
+					'traced.test.js': [
+						"import { beforeAll, expect, it } from 'vitest'",
+						'beforeAll(() => {})',
+						"it('records spans and console output', ({ annotate }) => {",
+						"\tannotate('detail-note', 'custom-tag')",
+						`\tconsole.debug('\\u0000orkestrel:trace:' + JSON.stringify({ category: 'journey', label: 'click', phase: 'form', step: 'click Submit', detail: 'ok', time: 5 }))`,
+						"\tconsole.log('ordinary diagnostic line')",
+						'\texpect(1).toBe(1)',
+						'})',
+						'',
+					].join('\n'),
+				},
+			})
+			const events = extractProgressEvents(progress ?? '')
+			expect(filterProgressEvents(events, 'span')).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ category: 'harness', label: 'beforeAll', phase: 'start' }),
+					expect.objectContaining({ category: 'harness', label: 'beforeAll', phase: 'end' }),
+					expect.objectContaining({
+						category: 'annotation',
+						label: 'custom-tag',
+						detail: 'detail-note',
+					}),
+					expect.objectContaining({
+						category: 'journey',
+						label: 'click',
+						phase: 'form',
+						step: 'click Submit',
+						detail: 'ok',
+					}),
+				]),
+			)
+			const consoleEvents = filterProgressEvents(events, 'console')
+			expect(consoleEvents.some((entry) => entry.text.includes('ordinary diagnostic line'))).toBe(
+				true,
+			)
+			expect(consoleEvents.some((entry) => entry.text.includes('orkestrel:trace:'))).toBe(false)
+		},
+	)
+
+	it(
+		'consults existing onConsoleLog handlers after stripping trace lines from mixed logs',
+		{
+			timeout: 60_000,
+		},
+		async () => {
+			const seen: string[] = []
+			const { progress } = await recordProgressRun({
+				reporters: [new ProgressReporter({ mode: 'silent', console: true })],
+				onConsoleLog: (log) => {
+					seen.push(log)
+					return !log.includes('blocked-output')
+				},
+				modules: {
+					'filtered.test.js': [
+						"import { expect, it } from 'vitest'",
+						"it('filters blocked mixed console output', () => {",
+						`\tconsole.log('kept-first\\n\\u0000orkestrel:trace:' + JSON.stringify({ category: 'journey', label: 'click', time: 1 }) + '\\nblocked-output')`,
+						'\texpect(1).toBe(1)',
+						'})',
+						"it('allows non-blocked console output', () => {",
+						"\tconsole.log('kept-second')",
+						'\texpect(1).toBe(1)',
+						'})',
+						'',
+					].join('\n'),
+				},
+			})
+			expect(seen).toStrictEqual(['kept-first\nblocked-output', 'kept-second'])
+			const events = extractProgressEvents(progress ?? '')
+			const consoleTexts = filterProgressEvents(events, 'console').map((entry) => entry.text)
+			expect(consoleTexts).toContain('kept-second')
+			expect(consoleTexts.some((entry) => entry.includes('blocked-output'))).toBe(false)
+			expect(filterProgressEvents(events, 'span')).toEqual(
+				expect.arrayContaining([expect.objectContaining({ category: 'journey', label: 'click' })]),
+			)
+		},
+	)
+
+	it(
+		'delivers browser journal trace spans to ProgressReporter without invoking wrapped console.debug handlers',
+		{
+			timeout: 60_000,
+		},
+		async () => {
+			const { progress } = await recordProgressRun({
+				browser: true,
+				reporters: [new ProgressReporter({ mode: 'silent' })],
+				modules: {
+					'journal-browser.test.js': [
+						"import { createJournal } from '@orkestrel/test/browser'",
+						"import { expect, it } from 'vitest'",
+						"it('delivers trace spans mid-test while bypassing caller console.debug wrapper', () => {",
+						'\tconst seen = []',
+						'\tconst originalDebug = console.debug',
+						'\tconsole.debug = (...args) => {',
+						'\t\tseen.push(args)',
+						'\t\toriginalDebug(...args)',
+						'\t}',
+						'\ttry {',
+						'\t\tconst journal = createJournal()',
+						'\t\tjournal.start()',
+						"\t\tconsole.debug('user-debug')",
+						"\t\tjournal.phase('checkout')",
+						"\t\tjournal.record('click', 'Pay', 'Submitted')",
+						'\t\tjournal.stop()',
+						"\t\texpect(seen).toStrictEqual([['user-debug']])",
+						"\t\texpect(journal.output).toStrictEqual(['debug: user-debug'])",
+						'\t} finally {',
+						'\t\tconsole.debug = originalDebug',
+						'\t}',
+						'})',
+						'',
+					].join('\n'),
+				},
+			})
+			const events = extractProgressEvents(progress ?? '')
+			const spans = filterProgressEvents(events, 'span')
+			expect(spans).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({ category: 'journey', label: 'start' }),
+					expect.objectContaining({ category: 'journey', label: 'phase', phase: 'checkout' }),
+					expect.objectContaining({
+						category: 'journey',
+						label: 'click',
+						phase: 'checkout',
+						step: 'click Pay',
+						detail: 'Submitted',
+					}),
+					expect.objectContaining({ category: 'journey', label: 'stop', phase: 'checkout' }),
+				]),
+			)
+			const lastSpanIndex = events.findLastIndex((entry) => entry.event === 'span')
+			const caseIndex = events.findIndex((entry) => entry.event === 'case')
+			expect(lastSpanIndex).toBeGreaterThan(-1)
+			expect(caseIndex).toBeGreaterThan(lastSpanIndex)
+		},
+	)
 
 	// guides/test.md → Patterns → "Read a long run while it runs". The configuration fence lists the
 	// reporter beside `dot`; the read fence summarizes the file that run wrote.

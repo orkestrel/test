@@ -180,3 +180,13 @@ export const IMPLICIT_ROLES: Readonly<Record<string, string>> = Object.freeze({
  * so a rejected send keeps the marker for a retry.
  */
 export const POINTER_HOLD = 'data-pointer-hold'
+
+/**
+ * Names the console prefix written for browser journal and harness trace frames.
+ */
+export const JOURNAL_TRACE_PREFIX = '\u0000orkestrel:trace:'
+
+/**
+ * Holds the `console.debug` channel captured at module load for browser trace delivery.
+ */
+export const JOURNAL_TRACE_CHANNEL: (...data: unknown[]) => void = console.debug.bind(console)

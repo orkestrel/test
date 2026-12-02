@@ -2,6 +2,7 @@ import type {
 	HarnessInterface,
 	HarnessOptions,
 	JournalInterface,
+	JournalOptions,
 	StorageOptions,
 	WebStorageInterface,
 } from './types.js'
@@ -16,12 +17,14 @@ import {
 	waitForDelay,
 } from '@src/core'
 import { build, mount } from '../helpers.js'
+import { emitJournalTrace } from './helpers.js'
 import { Journal } from './Journal.js'
 import { WebStorage } from './WebStorage.js'
 
 /**
  * Creates the journal one scenario records its steps and the page's own output into.
  *
+ * @param options - Optional trace sink and trace toggle.
  * @returns A journal that records nothing until it is started.
  *
  * @remarks
@@ -40,11 +43,11 @@ import { WebStorage } from './WebStorage.js'
  * journal.start()
  * journal.record('click', 'Evaluate', 'alerts=0')
  * journal.stop()
- * journal.steps // [{ action: 'click', trigger: 'Evaluate', result: 'alerts=0' }]
+ * journal.steps // [{ action: 'click', trigger: 'Evaluate', result: 'alerts=0', time: 0 }]
  * ```
  */
-export function createJournal(): JournalInterface {
-	const journal = new Journal()
+export function createJournal(options?: JournalOptions): JournalInterface {
+	const journal = new Journal(options)
 	return {
 		get steps() {
 			return journal.steps
@@ -54,6 +57,7 @@ export function createJournal(): JournalInterface {
 		},
 		start: journal.start.bind(journal),
 		stop: journal.stop.bind(journal),
+		phase: journal.phase.bind(journal),
 		record: journal.record.bind(journal),
 	}
 }
@@ -175,6 +179,8 @@ export function createHarness<TState extends string, TEvent extends string, TCon
 ): HarnessInterface {
 	const scenarios = options.scenarios
 	if (scenarios.length === 0) throw new Error('Statechart harness mounted no transition')
+	const origin = performance.now()
+	const trace = options.trace !== false
 	const root = mount(build('div', { attributes: { [STATECHART_ATTRIBUTES.status]: 'pending' } }))
 	const announcer = build('p', { attributes: { role: 'status' } })
 	const state = build('p')
@@ -195,6 +201,17 @@ export function createHarness<TState extends string, TEvent extends string, TCon
 	root.setAttribute(STATECHART_ATTRIBUTES.failed, '0')
 	root.setAttribute(STATECHART_ATTRIBUTES.status, 'idle')
 	announcer.textContent = `Statechart harness is idle, 0 passed and 0 failed of ${table.length}.`
+	if (trace) {
+		emitJournalTrace(
+			{
+				category: 'harness',
+				label: 'mount',
+				time: 0,
+				detail: `${table.length} scenarios`,
+			},
+			options.sink,
+		)
+	}
 	return {
 		root,
 		get status() {
@@ -231,6 +248,17 @@ export function createHarness<TState extends string, TEvent extends string, TCon
 			root.setAttribute(STATECHART_ATTRIBUTES.failed, '0')
 			root.setAttribute(STATECHART_ATTRIBUTES.status, 'running')
 			announcer.textContent = `Statechart harness is running, 0 passed and 0 failed of ${table.length}.`
+			if (trace) {
+				emitJournalTrace(
+					{
+						category: 'harness',
+						label: 'execute',
+						time: Math.round(performance.now() - origin),
+						detail: `${table.length} scenarios`,
+					},
+					options.sink,
+				)
+			}
 			try {
 				for (const [index, row] of table.entries()) {
 					const built = await captureProduction(() => options.build(row.scenario))
@@ -282,7 +310,18 @@ export function createHarness<TState extends string, TEvent extends string, TCon
 			announcer.textContent = `Statechart harness ${outcome}, ${passed} passed and ${failed} failed of ${table.length}.`
 		},
 		destroy() {
+			if (!root.isConnected) return
 			root.remove()
+			if (trace) {
+				emitJournalTrace(
+					{
+						category: 'harness',
+						label: 'unmount',
+						time: Math.round(performance.now() - origin),
+					},
+					options.sink,
+				)
+			}
 		},
 	}
 }

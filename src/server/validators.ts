@@ -14,8 +14,8 @@ import { arrayOf, isNumber, isString, literalOf, recordOf, unionOf } from '@orke
  * ```
  */
 export const isProgressError: Guard<ProgressError> = recordOf(
-	{ message: isString, location: isString },
-	['location'],
+	{ message: isString, location: isString, cause: isString, diff: isString },
+	['location', 'cause', 'diff'],
 )
 
 /**
@@ -71,11 +71,12 @@ export const isProgressEvent: Guard<ProgressEvent> = unionOf(
 			state: literalOf('passed', 'failed', 'skipped', 'pending'),
 			duration: isNumber,
 			start: isNumber,
+			retries: isNumber,
 			errors: arrayOf(isProgressError),
 			time: isNumber,
 			pid: isNumber,
 		},
-		['duration', 'start', 'errors'],
+		['duration', 'start', 'retries', 'errors'],
 	),
 	recordOf({
 		event: literalOf('cancel'),
@@ -101,4 +102,48 @@ export const isProgressEvent: Guard<ProgressEvent> = unionOf(
 		time: isNumber,
 		pid: isNumber,
 	}),
+	recordOf(
+		{
+			event: literalOf('console'),
+			stream: literalOf('stdout', 'stderr'),
+			text: isString,
+			project: isString,
+			module: isString,
+			id: isString,
+			time: isNumber,
+			pid: isNumber,
+		},
+		['project', 'module', 'id'],
+	),
+	recordOf(
+		{
+			event: literalOf('span'),
+			category: literalOf('journey', 'harness', 'annotation'),
+			label: isString,
+			phase: isString,
+			step: isString,
+			duration: isNumber,
+			detail: isString,
+			project: isString,
+			module: isString,
+			id: isString,
+			time: isNumber,
+			pid: isNumber,
+		},
+		['phase', 'step', 'duration', 'detail', 'project', 'module', 'id'],
+	),
+	recordOf(
+		{
+			event: literalOf('heartbeat'),
+			done: isNumber,
+			planned: isNumber,
+			passed: isNumber,
+			failed: isNumber,
+			active: isNumber,
+			slowest: isString,
+			time: isNumber,
+			pid: isNumber,
+		},
+		['slowest'],
+	),
 )

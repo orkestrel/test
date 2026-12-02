@@ -8,6 +8,50 @@ export interface JournalStep {
 	readonly trigger: string
 	/** Holds what was observed on the surface after the step landed. */
 	readonly result: string
+	/** Holds the milliseconds elapsed since the journal started when the step was recorded. */
+	readonly time: number
+	/** Holds the active phase name when the step was recorded, when set. */
+	readonly phase?: string
+}
+
+/** Represents a trace frame emitted by a browser journal or statechart harness. */
+export type JournalTrace =
+	| {
+			/** Identifies a journal step or phase trace. */
+			readonly category: 'journey'
+			/** Names the lifecycle or step action. */
+			readonly label: string
+			/** Holds the active phase name when present. */
+			readonly phase?: string
+			/** Holds the step action and trigger when present. */
+			readonly step?: string
+			/** Holds the elapsed milliseconds since recording started. */
+			readonly time: number
+			/** Holds the observed step result or detail when present. */
+			readonly detail?: string
+	  }
+	| {
+			/** Identifies a harness lifecycle or environment trace. */
+			readonly category: 'harness'
+			/** Names the lifecycle transition (`mount`, `execute`, `theme`, `viewport`, `unmount`). */
+			readonly label: string
+			/** Holds the active phase name when present. */
+			readonly phase?: string
+			/** Holds the elapsed milliseconds since mounting. */
+			readonly time: number
+			/** Holds supplemental detail when present. */
+			readonly detail?: string
+	  }
+
+/** Receives live trace frames emitted by a browser journal or statechart harness. */
+export type JournalSink = (trace: JournalTrace) => void
+
+/** Configures a {@link Journal} instance. */
+export interface JournalOptions {
+	/** Receives emitted trace frames. Defaults to writing prefixed JSON to `console.debug`. */
+	readonly sink?: JournalSink
+	/** If `true`, emits live trace frames; if `false`, suppresses trace emission. Default: `true`. */
+	readonly trace?: boolean
 }
 
 /**
@@ -40,6 +84,12 @@ export interface JournalInterface {
 	 * read after its recording ends.
 	 */
 	stop(): void
+	/**
+	 * Sets the active phase label attached to subsequent recorded steps and emits a phase trace.
+	 *
+	 * @param name - The phase label for subsequent steps.
+	 */
+	phase(name: string): void
 	/**
 	 * Records one step, when the journal is started.
 	 *
@@ -207,6 +257,10 @@ export interface HarnessOptions<TState extends string, TEvent extends string, TC
 	readonly state: (context: TContext) => TState
 	/** Holds the delay in milliseconds the harness waits between rows. */
 	readonly pause?: number
+	/** Receives emitted lifecycle trace frames. Defaults to writing prefixed JSON to `console.debug`. */
+	readonly sink?: JournalSink
+	/** If `true`, emits lifecycle trace frames; if `false`, suppresses trace emission. Default: `true`. */
+	readonly trace?: boolean
 }
 
 /**

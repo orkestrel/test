@@ -15,6 +15,7 @@ import { settle } from '@orkestrel/contract'
 import { readProperty, waitForCondition } from '@src/core'
 import { commands, page } from 'vitest/browser'
 import { readStyle, sendProtocol, waitForFrame } from '../helpers.js'
+import { emitJournalTrace } from '../journeys/helpers.js'
 import {
 	CAPTURE_CONTROLS,
 	CAPTURE_LABEL_LIMIT,
@@ -768,6 +769,12 @@ export async function stagePane(width: number, height: number): Promise<void> {
 			`Tester pane rendered ${String(Math.round(box.width))}x${String(Math.round(box.height))} for a ${String(width)}x${String(height)} viewport`,
 		)
 	}
+	emitJournalTrace({
+		category: 'harness',
+		label: 'viewport',
+		detail: `${String(width)}x${String(height)}`,
+		time: 0,
+	})
 }
 
 /**

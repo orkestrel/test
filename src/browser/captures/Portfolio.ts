@@ -6,6 +6,7 @@ import type {
 	ViewportOptions,
 } from './types.js'
 import { requireValue } from '@src/core'
+import { emitJournalTrace } from '../journeys/helpers.js'
 import { captureFrame, captureViewport, describeUnrolledView, expandCaptures } from './helpers.js'
 
 /** Owns the registry, the placements in flight, and the written paths behind a portfolio projection. */
@@ -109,7 +110,10 @@ export class Portfolio implements PortfolioInterface {
 		// Reserved before the first await, so a concurrent call for this state is refused.
 		this.#pending.add(state)
 		try {
-			this.#selected.apply?.()
+			if (this.#selected.apply !== undefined) {
+				this.#selected.apply()
+				emitJournalTrace({ category: 'harness', label: 'theme', detail: this.#variant, time: 0 })
+			}
 			const written = await shoot({
 				path: `${this.#directory}/${file}`,
 				width: this.#selected.width,

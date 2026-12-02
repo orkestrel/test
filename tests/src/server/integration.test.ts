@@ -154,4 +154,88 @@ describe('the progress plugin in a spawned Vitest run', { timeout: 30_000 }, () 
 			]),
 		).toStrictEqual([['passed', 2, 2]])
 	})
+
+	it('replaces the default reporter on a default run without requiring outputFile.progress', async ({
+		onTestFinished,
+	}) => {
+		const scratch = await createServerFixture('default-run-')
+		onTestFinished(() => scratch.destroy())
+		const run = runVitestFixture(
+			scratch,
+			renderPluginConfig({ root: true, projects: false, listed: false, named: false, path: false }),
+			[],
+		)
+		expect([run.result.status, readOutput(run.result)]).toStrictEqual([0, expect.any(String)])
+		expect(run.instances).toBe(1)
+		expect(run.progress).toBeUndefined()
+		expect(run.result.stderr).toContain('PASSED 2/2 (2 passed, 0 failed, 0 skipped)')
+	})
+
+	it('narrates to stderr beside explicit --reporter=json when outputFile.json and outputFile.progress are set', async ({
+		onTestFinished,
+	}) => {
+		const scratch = await createServerFixture('json-run-')
+		onTestFinished(() => scratch.destroy())
+		const run = runVitestFixture(
+			scratch,
+			renderPluginConfig({ root: true, projects: false, listed: false, named: false, path: false }),
+			['--reporter=json', '--outputFile.json=report.json', '--outputFile.progress=progress.jsonl'],
+		)
+		expect([run.result.status, readOutput(run.result)]).toStrictEqual([0, expect.any(String)])
+		expect(run.instances).toBe(1)
+		expect(JSON.parse(run.report ?? 'null')).toMatchObject({ success: true, numPassedTests: 2 })
+		expect(extractProgressEvents(run.progress ?? '').at(-1)).toMatchObject({ event: 'end' })
+		expect(run.result.stderr).toContain('PASSED 2/2 (2 passed, 0 failed, 0 skipped)')
+	})
+
+	it('runs silently alongside explicit --reporter=verbose when outputFile.progress is set', async ({
+		onTestFinished,
+	}) => {
+		const scratch = await createServerFixture('verbose-run-')
+		onTestFinished(() => scratch.destroy())
+		const run = runVitestFixture(
+			scratch,
+			renderPluginConfig({ root: true, projects: false, listed: false, named: false, path: false }),
+			['--reporter=verbose', '--outputFile.progress=progress.jsonl'],
+		)
+		expect([run.result.status, readOutput(run.result)]).toStrictEqual([0, expect.any(String)])
+		expect(run.instances).toBe(1)
+		expect(extractProgressEvents(run.progress ?? '').at(-1)).toMatchObject({ event: 'end' })
+		expect(run.result.stderr).not.toContain('PASSED 2/2')
+	})
+
+	it('suppresses trace frames under --reporter=dot even when no outputFile.progress is named', async ({
+		onTestFinished,
+	}) => {
+		const scratch = await createServerFixture('dot-trace-')
+		onTestFinished(() => scratch.destroy())
+		scratch.write(
+			'trace.test.js',
+			[
+				"import { expect, it } from 'vitest'",
+				"it('suppresses synthetic trace frames', () => {",
+				`\tconsole.debug('\\u0000orkestrel:trace:' + JSON.stringify({ category: 'journey', label: 'start', time: 0 }))`,
+				'\texpect(1).toBe(1)',
+				'})',
+				"it('prints ordinary console output', () => {",
+				"\tconsole.log('ordinary dot line')",
+				'\texpect(1).toBe(1)',
+				'})',
+				'',
+			].join('\n'),
+		)
+		const config = renderPluginConfig({
+			root: true,
+			projects: false,
+			listed: false,
+			named: false,
+			path: false,
+		}).replace("include: ['one.test.js']", "include: ['trace.test.js']")
+		const run = runVitestFixture(scratch, config, ['--reporter=dot'])
+		expect([run.result.status, readOutput(run.result)]).toStrictEqual([0, expect.any(String)])
+		expect(run.instances).toBe(0)
+		expect(run.progress).toBeUndefined()
+		expect(run.result.stdout).toContain('ordinary dot line')
+		expect(run.result.stdout).not.toContain('orkestrel:trace:')
+	})
 })
