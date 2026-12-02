@@ -76,11 +76,19 @@ export class Portfolio implements PortfolioInterface {
 		return this.#write(state, captureViewport)
 	}
 
+	#slot(state: string): 'unregistered' | 'ready' | 'pending' | 'observed' {
+		if (!this.#states.includes(state)) return 'unregistered'
+		if (this.#pending.has(state)) return 'pending'
+		if (this.#observed.includes(state)) return 'observed'
+		return 'ready'
+	}
+
 	#admit(state: string): void {
-		if (!this.#states.includes(state)) {
+		const slot = this.#slot(state)
+		if (slot === 'unregistered') {
 			throw new Error(`Capture state "${state}" is not registered`)
 		}
-		if (this.#observed.includes(state) || this.#pending.has(state)) {
+		if (slot !== 'ready') {
 			throw new Error(`Capture state "${state}" is already placed`)
 		}
 	}

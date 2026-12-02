@@ -18,16 +18,21 @@ import { join, sep } from 'node:path'
 import { holds } from '@orkestrel/contract'
 import { describe, expect, it } from 'vitest'
 import { resolveBrowser, resolvePinnedBrowser } from '../configs/browsers.js'
-import { createRecorder, requireValue } from '@src/core'
-import { createLoopback, createScratch } from '@src/server'
+import { buildMatrixDefinition, createRecorder, requireValue } from '@src/core'
+import { createLoopback, createScratch, readMatrix } from '@src/server'
 import { FORMATS, PING, RESOLUTIONS, RUNTIME_CONDITIONS } from './setup.js'
 import {
 	ABSENT_SUBPATH,
 	BROWSER_DRIVER,
+	buildProgressReporterGuards,
 	buildProgressText,
 	buildStage,
 	bundleEntry,
 	CASE_SENSITIVE_FS,
+	collectMatrixRowCases,
+	collectProgressReporterCases,
+	collectProgressSemanticsCases,
+	createMatrixReasonEngine,
 	checkDistributionResolutions,
 	checkProject,
 	checkSurface,
@@ -52,12 +57,17 @@ import {
 	launchBrowser,
 	matchesExitWindow,
 	matchesFile,
+	MATRIX_FIXTURES_DIRECTORY,
+	MATRIX_SPOKEN_RULES,
 	openStage,
 	overrideTemporaryDirectory,
 	PASSING_CASE_SOURCE,
 	POSIX_MODE,
 	probePermissionHold,
+	PROGRESS_DESTINATIONS,
 	PROGRESS_LIVE_EVENTS,
+	PROGRESS_REPORTER_EVENTS,
+	PROGRESS_REPORTER_PHASES,
 	RAW_BYTE_NAMES,
 	readBrowserExports,
 	readChooserListeners,
@@ -626,4 +636,39 @@ describe('server and progress fixture helpers', () => {
 		expect(handle.kill()).toBe(true)
 		expect(handle.killed).toBe(1)
 	})
+
+	it('provides matrix fixture paths, spoken rules, and a real logical reason engine', async () => {
+		expect(existsSync(MATRIX_FIXTURES_DIRECTORY)).toBe(true)
+		expect(Object.keys(MATRIX_SPOKEN_RULES).sort()).toStrictEqual([
+			'journal',
+			'portfolio',
+			'progress',
+			'row',
+			'storage',
+		])
+		expect(PROGRESS_DESTINATIONS).toStrictEqual(['absent', 'primary', 'duplicate'])
+		expect(PROGRESS_REPORTER_PHASES).toStrictEqual(['idle', 'suppressed', 'active'])
+		expect(PROGRESS_REPORTER_EVENTS).toStrictEqual(['open', 'queue', 'report'])
+		expect(buildProgressReporterGuards()).toStrictEqual([
+			{ surface: 'reporter', destination: 'absent' },
+			{ surface: 'reporter', destination: 'primary' },
+			{ surface: 'reporter', destination: 'duplicate' },
+		])
+		const engine = createMatrixReasonEngine()
+		const journal = await readMatrix(MATRIX_FIXTURES_DIRECTORY, 'journal')
+		expect(engine.validate(buildMatrixDefinition(journal, 'ruled')).valid).toBe(true)
+	})
+
+	it(
+		'collects live ProgressReporter lifecycle, progress semantics, and buildMatrixRow cases',
+		{ timeout: 60_000 },
+		async () => {
+			const reporterCases = await collectProgressReporterCases()
+			expect(reporterCases).toHaveLength(15)
+			const semanticsCases = collectProgressSemanticsCases()
+			expect(semanticsCases).toHaveLength(14)
+			const rowCases = collectMatrixRowCases()
+			expect(rowCases).toHaveLength(1_152)
+		},
+	)
 })

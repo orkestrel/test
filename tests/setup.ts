@@ -580,3 +580,56 @@ export class TestLineParser implements ChunkParserInterface<string> {
 		return parts.filter((part) => part.length > 0)
 	}
 }
+
+/** Lists every lifecycle phase a browser journal occupies. */
+export const JOURNAL_PHASES = Object.freeze(['idle', 'active'] as const)
+
+/** Names the lifecycle phase a browser journal occupies. */
+export type JournalPhase = (typeof JOURNAL_PHASES)[number]
+
+/** Lists every lifecycle event a browser journal accepts. */
+export const JOURNAL_EVENTS = Object.freeze(['start', 'record', 'stop'] as const)
+
+/** Names one lifecycle event a browser journal accepts. */
+export type JournalEvent = (typeof JOURNAL_EVENTS)[number]
+
+/** Lists every admission slot a capture portfolio state name can occupy. */
+export const PORTFOLIO_SLOTS = Object.freeze([
+	'unregistered',
+	'ready',
+	'pending',
+	'observed',
+] as const)
+
+/** Names the admission slot a capture state name occupies in a portfolio. */
+export type PortfolioSlot = (typeof PORTFOLIO_SLOTS)[number]
+
+/** Lists every placement door a capture portfolio exposes. */
+export const PORTFOLIO_DOORS = Object.freeze(['place', 'view'] as const)
+
+/** Names one placement entry door on a capture portfolio. */
+export type PortfolioDoor = (typeof PORTFOLIO_DOORS)[number]
+
+/**
+ * Lists every Web Storage operation covered by permission and quota rules, mirroring the W3C Web
+ * Storage `Storage` interface (`length`, `getItem`, `key`, `setItem`, `removeItem`, `clear`)
+ * alongside `permit`.
+ */
+export const STORAGE_OPERATIONS = Object.freeze([
+	'length',
+	'getItem',
+	'key',
+	'setItem',
+	'removeItem',
+	'clear',
+	'permit',
+] as const)
+
+/** Names one operation on a Web Storage projection. */
+export type StorageOperation = (typeof STORAGE_OPERATIONS)[number]
+
+/** Lists every quota state a Web Storage projection can occupy. */
+export const STORAGE_QUOTAS = Object.freeze(['unbounded', 'available', 'exhausted'] as const)
+
+/** Names the quota availability state of a Web Storage projection. */
+export type StorageQuota = (typeof STORAGE_QUOTAS)[number]

@@ -7,10 +7,27 @@ import {
 	stageMedia,
 	stagePane,
 } from '@src/browser'
-import { requireValue } from '@src/core'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { page } from 'vitest/browser'
 import {
+	parseMatrix,
+	requireValue,
+	scanMatrixCases,
+	scanMatrixIdle,
+	scanMatrixSilent,
+	executeScenarios,
+} from '@src/core'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { page } from 'vitest/browser'
+import journalMarkdown from '../../fixtures/matrices/journal.md?raw'
+import portfolioMarkdown from '../../fixtures/matrices/portfolio.md?raw'
+import storageMarkdown from '../../fixtures/matrices/storage.md?raw'
+import {
+	buildJournalScenarios,
+	buildPortfolioScenarioFactory,
+	buildPortfolioScenarios,
+	collectJournalMatrixCases,
+	collectPortfolioMatrixCases,
+	collectStorageMatrixCases,
+	createJournalScenarioContext,
 	MOTION_CASES,
 	MOTION_MARKUP,
 	navigateMotion,
@@ -87,4 +104,64 @@ describe('a capture run that navigates under reduced motion and restores motion 
 		const actual = await shootSettled(stage)
 		expect(actual === expected).toBe(false)
 	})
+})
+
+const matrixViewport = Promise.withResolvers<readonly [number, number]>()
+
+describe('browser matrix behavioral integration', () => {
+	beforeAll(() => {
+		matrixViewport.resolve([window.innerWidth, window.innerHeight])
+	})
+
+	afterAll(async () => {
+		await page.viewport(...(await matrixViewport.promise))
+	})
+
+	afterEach(resetFixtures)
+
+	it('proves live Journal behavior against journal.md and executes sequential Journal scenarios', async () => {
+		const matrix = parseMatrix('journal', journalMarkdown)
+		const cases = collectJournalMatrixCases()
+		const subjects = cases.map((entry) => entry.subject)
+
+		expect(scanMatrixCases(matrix, cases, 'ruled')).toStrictEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'to', 'ruled')).toStrictEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'recorded', 'ruled')).toStrictEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'wrapped', 'ruled')).toStrictEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'buffers', 'ruled')).toStrictEqual([])
+		expect(scanMatrixIdle(matrix, subjects, 'ruled')).toStrictEqual([])
+
+		await executeScenarios(buildJournalScenarios(), createJournalScenarioContext)
+	})
+
+	it('proves live WebStorage behavior across all 84 combinations of storage.md', () => {
+		const matrix = parseMatrix('storage', storageMarkdown)
+		const cases = collectStorageMatrixCases()
+		const subjects = cases.map((entry) => entry.subject)
+
+		expect(cases).toHaveLength(84)
+		expect(scanMatrixCases(matrix, cases, 'ruled')).toStrictEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'outcome', 'ruled')).toStrictEqual([])
+		expect(scanMatrixSilent(matrix, subjects, 'remaining', 'ruled')).toStrictEqual([])
+		expect(scanMatrixIdle(matrix, subjects, 'ruled')).toStrictEqual([])
+	})
+
+	it(
+		'proves live Portfolio behavior against portfolio.md and executes sequential Portfolio scenarios',
+		{ timeout: 60_000 },
+		async () => {
+			const directory = '../../../tmp/capture/integration'
+			const matrix = parseMatrix('portfolio', portfolioMarkdown)
+			const cases = await collectPortfolioMatrixCases(directory)
+			const subjects = cases.map((entry) => entry.subject)
+
+			expect(scanMatrixCases(matrix, cases, 'ruled')).toStrictEqual([])
+			expect(scanMatrixSilent(matrix, subjects, 'to', 'ruled')).toStrictEqual([])
+			expect(scanMatrixSilent(matrix, subjects, 'outcome', 'ruled')).toStrictEqual([])
+			expect(scanMatrixSilent(matrix, subjects, 'writes', 'ruled')).toStrictEqual([])
+			expect(scanMatrixIdle(matrix, subjects, 'ruled')).toStrictEqual([])
+
+			await executeScenarios(buildPortfolioScenarios(), buildPortfolioScenarioFactory(directory))
+		},
+	)
 })

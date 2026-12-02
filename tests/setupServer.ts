@@ -1,14 +1,24 @@
 import type { PlaywrightProviderOptions } from '@vitest/browser-playwright'
 import type { ChildProcess, SpawnSyncReturns } from 'node:child_process'
+import type { Server } from 'node:net'
+import type { Browser, FrameLocator, Page } from 'playwright'
 import type { TestContext } from 'vitest'
-import type { Reporter } from 'vitest/node'
-import type { ChildHandle, ProgressEvent, ScratchInterface } from '@src/server'
+import type { Reporter, Vitest } from 'vitest/node'
+import type { MatrixCase, MatrixReasonEngine, MatrixSubject } from '@src/core'
+import type {
+	ChildHandle,
+	ProgressEvent,
+	ProgressFailure,
+	ProgressRelation,
+	ProgressRun,
+	ScratchInterface,
+} from '@src/server'
 import type { DistributionResolution, Format } from './setup.js'
+import { createLogicalReasoner, createReason } from '@orkestrel/reason'
 import { attempt, isArray, isObject, isString } from '@orkestrel/contract'
 import { spawnSync } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
 import { createServer } from 'node:http'
-import type { Server } from 'node:net'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
@@ -33,12 +43,22 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import type { Browser, FrameLocator, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { resolveBrowser, resolvePinnedBrowser } from '../configs/browsers.js'
-import { invokeUnchecked, readProperty, requireValue } from '@src/core'
 import {
+	buildMatrixRow,
+	buildMatrixSubjects,
+	captureError,
+	invokeUnchecked,
+	readProperty,
+	requireValue,
+} from '@src/core'
+import {
+	computeProgressRun,
 	createScratch,
+	PROGRESS_RELATIONS,
+	ProgressReporter,
+	renderProgress,
 	supportsBytes,
 	supportsCase,
 	supportsDirectoryLinks,
@@ -1663,4 +1683,638 @@ export class TestChildHandle implements ChildHandle {
 		this.#killed++
 		return true
 	}
+}
+
+/** Points to the repository's Markdown decision matrix fixtures. */
+export const MATRIX_FIXTURES_DIRECTORY = resolve(
+	dirname(fileURLToPath(import.meta.url)),
+	'fixtures',
+	'matrices',
+)
+
+/** Lists every progress file destination state at reporter initialization. */
+export const PROGRESS_DESTINATIONS = Object.freeze(['absent', 'primary', 'duplicate'] as const)
+
+/** Names one progress file destination state at reporter initialization. */
+export type ProgressDestination = (typeof PROGRESS_DESTINATIONS)[number]
+
+/** Lists every lifecycle phase a progress reporter occupies. */
+export const PROGRESS_REPORTER_PHASES = Object.freeze(['idle', 'suppressed', 'active'] as const)
+
+/** Names the lifecycle phase a progress reporter occupies. */
+export type ProgressReporterPhase = (typeof PROGRESS_REPORTER_PHASES)[number]
+
+/** Lists every lifecycle event a progress reporter accepts. */
+export const PROGRESS_REPORTER_EVENTS = Object.freeze(['open', 'queue', 'report'] as const)
+
+/** Names one lifecycle event a progress reporter accepts. */
+export type ProgressReporterEvent = (typeof PROGRESS_REPORTER_EVENTS)[number]
+
+/** Declares spoken-prose grounding rules keyed by matrix scope name. */
+export const MATRIX_SPOKEN_RULES: Readonly<
+	Record<string, ReadonlyArray<readonly [RegExp, readonly string[]]>>
+> = Object.freeze({
+	journal: Object.freeze([
+		[/\bStarting\b|\bRestarting\b/u, ['event']],
+		[/\bRecording\b|\bStopping\b/u, ['event']],
+	] as const),
+	portfolio: Object.freeze([
+		[/\bunregistered\b/iu, ['from']],
+		[/\bunrolled\b/iu, ['unrolled']],
+		[/\bdisabled\b|\benabled\b/iu, ['enabled']],
+		[/\bprojection\b|\bprojected\b/iu, ['projection']],
+	] as const),
+	storage: Object.freeze([
+		[/\bquota\b/iu, ['quota']],
+		[/\bSecurityError\b/u, ['reads', 'writes']],
+		[/\bQuotaExceededError\b/u, ['quota', 'operation']],
+		[/\bremoveItem\b/u, ['operation']],
+	] as const),
+	progress: Object.freeze([
+		[/\bwithout a progress destination\b/iu, ['event', 'destination']],
+		[/\bprimary\b|\bduplicate\b/iu, ['destination']],
+		[/\bOpening\b|\bQueueing\b|\bReporting\b/u, ['event']],
+		[/\bbail count\b/iu, ['budgeted']],
+		[/\brenderProgress\b/u, ['relation']],
+	] as const),
+	row: Object.freeze([
+		[/\bunit\b/iu, ['unit']],
+		[/\beffect\b/iu, ['effect']],
+		[/\bscope\b/iu, ['scope']],
+		[/\bmessage\b/iu, ['message']],
+		[/\bwhy\b/iu, ['rationale']],
+		[/\boutcomes?\b/iu, ['outcomes']],
+	] as const),
+})
+
+/** Creates a real `@orkestrel/reason` logical reasoner compatible with `scanMatrixReason`. */
+export function createMatrixReasonEngine(): MatrixReasonEngine {
+	return createReason({ reasoners: [createLogicalReasoner()] })
+}
+
+/** Counts non-empty JSON lines written to a scratch progress file. */
+function countProgressLines(scratch: ScratchInterface, file: string | undefined): number {
+	if (file === undefined) return 0
+	const content = scratch.read(file)
+	if (content === undefined || content === '') return 0
+	return content.trimEnd().split('\n').length
+}
+
+/** Applies one `ProgressReporter` lifecycle event and reports immediate write behavior. */
+async function applyProgressReporterEvent(
+	scratch: ScratchInterface,
+	unsetVitest: Vitest,
+	dupVitest: Vitest,
+	reporter: ProgressReporter,
+	from: ProgressReporterPhase,
+	event: ProgressReporterEvent,
+	destination: ProgressDestination | undefined,
+	activeFile: string,
+	nextFile: string,
+	owned: Vitest[],
+): Promise<{
+	readonly writes: 'yes' | 'no' | 'throws'
+	readonly trackedFile: string | undefined
+	readonly quiescent: ProgressReporterPhase
+}> {
+	const baseQuiescent: ProgressReporterPhase = from === 'suppressed' ? 'suppressed' : 'idle'
+	const dupBefore = countProgressLines(scratch, 'dup.jsonl')
+	const activeBefore = countProgressLines(scratch, from === 'active' ? activeFile : undefined)
+	if (event === 'open') {
+		if (destination === 'absent') {
+			const error = captureError(() => {
+				reporter.onInit(unsetVitest)
+			})
+			return {
+				writes: error === undefined ? 'no' : 'throws',
+				trackedFile: from === 'active' ? activeFile : undefined,
+				quiescent: baseQuiescent,
+			}
+		}
+		if (destination === 'primary') {
+			const { createVitest } = await import('vitest/node')
+			const nextVitest = await createVitest('test', {
+				root: scratch.path,
+				config: false,
+				watch: false,
+				reporters: [reporter],
+				outputFile: { progress: nextFile },
+			})
+			owned.push(nextVitest)
+			reporter.onInit(nextVitest)
+			return {
+				writes: countProgressLines(scratch, nextFile) > 0 ? 'yes' : 'no',
+				trackedFile: nextFile,
+				quiescent: 'idle',
+			}
+		}
+		reporter.onInit(dupVitest)
+		const wrote =
+			countProgressLines(scratch, 'dup.jsonl') > dupBefore ||
+			countProgressLines(scratch, from === 'active' ? activeFile : undefined) > activeBefore
+		return {
+			writes: wrote ? 'yes' : 'no',
+			trackedFile: from === 'active' ? activeFile : undefined,
+			quiescent: 'suppressed',
+		}
+	}
+	if (event === 'queue') {
+		reporter.onTestModuleQueued()
+		const wrote =
+			countProgressLines(scratch, from === 'active' ? activeFile : undefined) > activeBefore
+		return {
+			writes: wrote ? 'yes' : 'no',
+			trackedFile: from === 'active' ? activeFile : undefined,
+			quiescent: baseQuiescent,
+		}
+	}
+	reporter.onTestRunStart([])
+	const wrote =
+		countProgressLines(scratch, from === 'active' ? activeFile : undefined) > activeBefore
+	return {
+		writes: wrote ? 'yes' : 'no',
+		trackedFile: from === 'active' ? activeFile : undefined,
+		quiescent: baseQuiescent,
+	}
+}
+
+/** Measures one `ProgressReporter` `(from, event, destination)` transition against real `Vitest` instances. */
+async function probeProgressReporterCase(
+	scratch: ScratchInterface,
+	unsetVitest: Vitest,
+	dupVitest: Vitest,
+	from: ProgressReporterPhase,
+	event: ProgressReporterEvent,
+	destination: ProgressDestination | undefined,
+): Promise<MatrixCase> {
+	const reporter = new ProgressReporter()
+	const suffix = destination === undefined ? event : `${event}-${destination}`
+	const activeFile = `${from}-${suffix}-initial.jsonl`
+	const nextFile = `${from}-${suffix}-next.jsonl`
+	const owned: Vitest[] = []
+	try {
+		if (from === 'suppressed') reporter.onInit(dupVitest)
+		if (from === 'active') {
+			const { createVitest } = await import('vitest/node')
+			const initialVitest = await createVitest('test', {
+				root: scratch.path,
+				config: false,
+				watch: false,
+				reporters: [reporter],
+				outputFile: { progress: activeFile },
+			})
+			owned.push(initialVitest)
+			reporter.onInit(initialVitest)
+		}
+		const writeOutcome = await applyProgressReporterEvent(
+			scratch,
+			unsetVitest,
+			dupVitest,
+			reporter,
+			from,
+			event,
+			destination,
+			activeFile,
+			nextFile,
+			owned,
+		)
+		const probeBefore = countProgressLines(scratch, writeOutcome.trackedFile)
+		reporter.onTestRunStart([])
+		const stillActive = countProgressLines(scratch, writeOutcome.trackedFile) > probeBefore
+		const to: ProgressReporterPhase = stillActive ? 'active' : writeOutcome.quiescent
+		return {
+			label:
+				destination === undefined
+					? `reporter:${from}+${event}`
+					: `reporter:${from}+${event}+${destination}`,
+			subject:
+				destination === undefined
+					? { surface: 'reporter', from, event }
+					: { surface: 'reporter', from, event, destination },
+			observed: { to, writes: writeOutcome.writes },
+		}
+	} finally {
+		for (const vitest of owned) await vitest.close()
+	}
+}
+
+/** Collects live `MatrixCase` observations for every `ProgressReporter` `(from, event, destination)` cell. */
+export async function collectProgressReporterCases(): Promise<readonly MatrixCase[]> {
+	const scratch = createScratch({ prefix: 'progress-matrix-' })
+	const savedExit = process.exitCode
+	try {
+		const { createVitest } = await import('vitest/node')
+		const unsetVitest = await createVitest('test', {
+			root: scratch.path,
+			config: false,
+			watch: false,
+			reporters: [],
+			outputFile: { json: 'report.json' },
+		})
+		const dupVitest = await createVitest('test', {
+			root: scratch.path,
+			config: false,
+			watch: false,
+			reporters: [new ProgressReporter()],
+			outputFile: { progress: 'dup.jsonl' },
+		})
+		try {
+			const cases: MatrixCase[] = []
+			for (const from of PROGRESS_REPORTER_PHASES) {
+				for (const event of PROGRESS_REPORTER_EVENTS) {
+					if (event === 'open') {
+						for (const destination of PROGRESS_DESTINATIONS) {
+							cases.push(
+								await probeProgressReporterCase(
+									scratch,
+									unsetVitest,
+									dupVitest,
+									from,
+									event,
+									destination,
+								),
+							)
+						}
+					} else {
+						cases.push(
+							await probeProgressReporterCase(
+								scratch,
+								unsetVitest,
+								dupVitest,
+								from,
+								event,
+								undefined,
+							),
+						)
+					}
+				}
+			}
+			return cases
+		} finally {
+			await dupVitest.close()
+			await unsetVitest.close()
+		}
+	} finally {
+		process.exitCode = savedExit
+		scratch.destroy()
+	}
+}
+
+/** Builds a synthetic valid `ProgressRun` carrying one failure with the chosen relation. */
+function buildProgressLabelRun(relation: ProgressRelation): ProgressRun {
+	const failure: ProgressFailure = {
+		project: 'unit',
+		module: 'sample.test.ts',
+		name: 'fails cleanly',
+		time: 20,
+		relation,
+		error: { message: 'boom' },
+	}
+	return {
+		pid: 1,
+		wall: PROGRESS_WALL,
+		state: relation === 'bail' ? 'interrupted' : 'failed',
+		bail: relation === 'bail' ? 1 : 0,
+		elapsed: 25,
+		done: 1,
+		planned: 1,
+		exact: true,
+		rate: undefined,
+		remaining: undefined,
+		projects: [],
+		running: [],
+		cancel: undefined,
+		failures: [failure],
+		overhead: 0,
+		unhandled: [],
+	}
+}
+
+/** Builds an `init` progress event for semantic case runs. */
+function buildProgressInitEvent(bail: number): ProgressEvent {
+	return {
+		event: 'init',
+		version: 1,
+		wall: PROGRESS_WALL,
+		bail,
+		time: 0,
+		pid: 1,
+	}
+}
+
+/** Builds a failed `case` progress event for semantic case runs. */
+function buildProgressFailedCase(
+	id: string,
+	time: number,
+	start: number,
+	duration: number,
+): ProgressEvent {
+	return {
+		event: 'case',
+		project: 'unit',
+		module: 'a.test.ts',
+		id,
+		name: id,
+		state: 'failed',
+		start,
+		duration,
+		errors: [{ message: id }],
+		time,
+		pid: 1,
+	}
+}
+
+/** Builds a `collected` error progress event for semantic case runs. */
+function buildProgressCollectedError(module: string, time: number): ProgressEvent {
+	return {
+		event: 'collected',
+		project: 'unit',
+		module,
+		planned: 0,
+		errors: [{ message: `load:${module}` }],
+		time,
+		pid: 1,
+	}
+}
+
+/** Builds an `end` progress event for semantic case runs. */
+function buildProgressEndEvent(
+	reason: 'passed' | 'interrupted' | 'failed',
+	time = 50,
+): ProgressEvent {
+	return {
+		event: 'end',
+		reason,
+		overhead: 0,
+		unhandled: [],
+		time,
+		pid: 1,
+	}
+}
+
+/** Builds a `cancel` progress event for semantic case runs. */
+function buildProgressCancelEvent(wall: number, time: number): ProgressEvent {
+	return {
+		event: 'cancel',
+		reason: 'test-failure',
+		wall,
+		time,
+		pid: 1,
+	}
+}
+
+/** Collects live `MatrixCase` observations for `computeProgressRun` and `renderProgress`. */
+export function collectProgressSemanticsCases(): readonly MatrixCase[] {
+	const runCases: readonly MatrixCase[] = [
+		{
+			label: 'run:absent',
+			subject: { surface: 'run', initialized: false, ended: 'live' },
+			observed: {
+				status:
+					computeProgressRun([buildProgressEndEvent('passed')], PROGRESS_WALL + 10)?.state ??
+					'absent',
+			},
+		},
+		{
+			label: 'run:live',
+			subject: { surface: 'run', initialized: true, ended: 'live' },
+			observed: {
+				status:
+					computeProgressRun([buildProgressInitEvent(0)], PROGRESS_WALL + 10)?.state ?? 'absent',
+			},
+		},
+		...(['passed', 'interrupted', 'failed'] as const).map((reason) => ({
+			label: `run:${reason}`,
+			subject: { surface: 'run', initialized: true, ended: reason },
+			observed: {
+				status:
+					computeProgressRun(
+						[buildProgressInitEvent(0), buildProgressEndEvent(reason)],
+						PROGRESS_WALL + 10,
+					)?.state ?? 'absent',
+			},
+		})),
+	]
+
+	const firstRun = requireValue(
+		computeProgressRun(
+			[
+				buildProgressInitEvent(0),
+				buildProgressFailedCase('c1', 10, 1_000, 5),
+				buildProgressEndEvent('failed'),
+			],
+			PROGRESS_WALL,
+		),
+	)
+	const withinBailRun = requireValue(
+		computeProgressRun(
+			[
+				buildProgressInitEvent(2),
+				buildProgressFailedCase('c1', 10, 1_000, 5),
+				buildProgressCancelEvent(PROGRESS_WALL + 100, 15),
+				buildProgressFailedCase('c2', 20, 1_110, 5),
+				buildProgressEndEvent('interrupted'),
+			],
+			PROGRESS_WALL,
+		),
+	)
+	const triggerAfterCollectRun = requireValue(
+		computeProgressRun(
+			[
+				buildProgressInitEvent(1),
+				buildProgressCollectedError('broken.test.ts', 5),
+				buildProgressCancelEvent(PROGRESS_WALL + 10, 8),
+				buildProgressFailedCase('c1', 20, 1_020, 5),
+				buildProgressEndEvent('interrupted'),
+			],
+			PROGRESS_WALL,
+		),
+	)
+	const uncancelledSecondRun = requireValue(
+		computeProgressRun(
+			[
+				buildProgressInitEvent(0),
+				buildProgressFailedCase('c1', 10, 1_000, 5),
+				buildProgressFailedCase('c2', 20, 1_010, 5),
+				buildProgressEndEvent('failed'),
+			],
+			PROGRESS_WALL,
+		),
+	)
+	const beforeCancelRun = requireValue(
+		computeProgressRun(
+			[
+				buildProgressInitEvent(1),
+				buildProgressFailedCase('c1', 10, PROGRESS_WALL + 1, 5),
+				buildProgressFailedCase('c2', 12, PROGRESS_WALL + 2, 5),
+				buildProgressCancelEvent(PROGRESS_WALL + 50, 15),
+				buildProgressEndEvent('interrupted'),
+			],
+			PROGRESS_WALL,
+		),
+	)
+	const afterCancelRun = requireValue(
+		computeProgressRun(
+			[
+				buildProgressInitEvent(1),
+				buildProgressFailedCase('c1', 10, PROGRESS_WALL + 1, 5),
+				buildProgressCancelEvent(PROGRESS_WALL + 20, 15),
+				buildProgressFailedCase('c2', 25, PROGRESS_WALL + 22, 5),
+				buildProgressEndEvent('interrupted'),
+			],
+			PROGRESS_WALL,
+		),
+	)
+
+	const failureCases: readonly MatrixCase[] = [
+		{
+			label: 'failure:first',
+			subject: {
+				surface: 'failure',
+				first: true,
+				budgeted: false,
+				trigger: false,
+				cancelled: false,
+				prior: false,
+			},
+			observed: { classification: requireValue(firstRun.failures[0]).relation },
+		},
+		{
+			label: 'failure:within-bail',
+			subject: {
+				surface: 'failure',
+				first: false,
+				budgeted: true,
+				trigger: false,
+				cancelled: true,
+				prior: false,
+			},
+			observed: { classification: requireValue(withinBailRun.failures[1]).relation },
+		},
+		{
+			label: 'failure:trigger',
+			subject: {
+				surface: 'failure',
+				first: false,
+				budgeted: false,
+				trigger: true,
+				cancelled: true,
+				prior: false,
+			},
+			observed: { classification: requireValue(triggerAfterCollectRun.failures[1]).relation },
+		},
+		{
+			label: 'failure:uncancelled',
+			subject: {
+				surface: 'failure',
+				first: false,
+				budgeted: false,
+				trigger: false,
+				cancelled: false,
+				prior: false,
+			},
+			observed: { classification: requireValue(uncancelledSecondRun.failures[1]).relation },
+		},
+		{
+			label: 'failure:before-cancel',
+			subject: {
+				surface: 'failure',
+				first: false,
+				budgeted: false,
+				trigger: false,
+				cancelled: true,
+				prior: true,
+			},
+			observed: { classification: requireValue(beforeCancelRun.failures[1]).relation },
+		},
+		{
+			label: 'failure:bail',
+			subject: {
+				surface: 'failure',
+				first: false,
+				budgeted: false,
+				trigger: false,
+				cancelled: true,
+				prior: false,
+			},
+			observed: { classification: requireValue(afterCancelRun.failures[1]).relation },
+		},
+	]
+
+	const labelCases: readonly MatrixCase[] = PROGRESS_RELATIONS.map((relation) => {
+		const rendered = renderProgress([buildProgressLabelRun(relation)])
+		const heading = rendered.split('\n').find((line) => line.startsWith('  ')) ?? ''
+		const prefix = heading.trim().split(' ')[0] ?? ''
+		return {
+			label: `label:${relation}`,
+			subject: { surface: 'label', relation },
+			observed: { label: prefix },
+		}
+	})
+
+	return [...runCases, ...failureCases, ...labelCases]
+}
+
+/** Collects exhaustive live `MatrixCase` runs over all 1,152 `buildMatrixRow` validation cells. */
+export function collectMatrixRowCases(): readonly MatrixCase[] {
+	const axes = [
+		{ column: 'c', part: 'condition', source: 'C' },
+		{ column: 'o1', part: 'outcome', source: 'O1' },
+		{ column: 'o2', part: 'outcome', source: 'O2' },
+	] as const
+	const header = ['id', 'c', 'o1', 'o2', 'why', 'state', 'today', 'effect', 'scope', 'message']
+	const subjects = buildMatrixSubjects({
+		keyword: ['holds', 'owed', 'out', 'other'],
+		unit: [true, false],
+		outcomes: [0, 1, 2],
+		fallback: ['absent', 'distinct', 'equal'],
+		effect: [true, false],
+		scope: [true, false],
+		message: [true, false],
+		rationale: [true, false],
+	})
+	return subjects.map((subject, index) => {
+		const keyword = String(subject.keyword)
+		const unit = subject.unit === true
+		const outcomes = Number(subject.outcomes)
+		const fallback = String(subject.fallback)
+		const effect = subject.effect === true
+		const scope = subject.scope === true
+		const message = subject.message === true
+		const rationale = subject.rationale === true
+		const word = keyword === 'other' ? 'draft' : keyword
+		const stateCell = unit ? `${word} worker` : word
+		const o1 = outcomes >= 1 ? 'yes' : ''
+		const o2 = outcomes >= 2 ? 'ok' : ''
+		const today = fallback === 'absent' ? '' : fallback === 'equal' ? 'yes' : 'no'
+		const effectCell = effect ? 'restriction' : ''
+		const scopeCell = scope ? 'ui' : ''
+		const messageCell = message ? 'gap' : ''
+		const why = rationale ? 'Explains the cell.' : ''
+		const { findings } = buildMatrixRow(axes, header, [
+			`row-${index + 1}`,
+			'yes',
+			o1,
+			o2,
+			why,
+			stateCell,
+			today,
+			effectCell,
+			scopeCell,
+			messageCell,
+		])
+		return {
+			label: `row-${index + 1}`,
+			subject,
+			observed: {
+				valid: findings.length === 0 ? 'yes' : 'no',
+				fault: findings[0]?.rule ?? 'clean',
+			},
+		}
+	})
+}
+
+/** Builds clean guard subjects for `ProgressReporter` lifecycle transition scans. */
+export function buildProgressReporterGuards(): readonly MatrixSubject[] {
+	return PROGRESS_DESTINATIONS.map((destination) => ({ surface: 'reporter', destination }))
 }

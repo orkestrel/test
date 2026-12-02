@@ -5,8 +5,13 @@ import { recordConsole } from './helpers.js'
 export class Journal implements JournalInterface {
 	readonly #steps: JournalStep[] = []
 	readonly #output: string[] = []
-	#intercepted: Pick<Console, 'debug' | 'error' | 'info' | 'log' | 'warn'> | undefined
-	#listeners: AbortController | undefined
+	#state:
+		| { readonly phase: 'idle' }
+		| {
+				readonly phase: 'active'
+				readonly intercepted: Pick<Console, 'debug' | 'error' | 'info' | 'log' | 'warn'>
+				readonly listeners: AbortController
+		  } = { phase: 'idle' }
 	get steps(): readonly JournalStep[] {
 		return [...this.#steps]
 	}
@@ -16,44 +21,43 @@ export class Journal implements JournalInterface {
 	start() {
 		this.#steps.length = 0
 		this.#output.length = 0
-		if (this.#intercepted !== undefined) return
-		const forwarded = {
+		if (this.#state.phase === 'active') return
+		const intercepted = {
 			debug: console.debug,
 			error: console.error,
 			info: console.info,
 			log: console.log,
 			warn: console.warn,
 		}
-		this.#intercepted = forwarded
 		for (const channel of ['debug', 'error', 'info', 'log', 'warn'] as const) {
-			console[channel] = recordConsole(channel, this.#output, forwarded[channel])
+			console[channel] = recordConsole(channel, this.#output, intercepted[channel])
 		}
-		const dropped = new AbortController()
-		this.#listeners = dropped
+		const listeners = new AbortController()
+		this.#state = { phase: 'active', intercepted, listeners }
 		window.addEventListener(
 			'error',
 			(event) => {
 				this.#output.push(`error: ${event.message}`)
 			},
-			{ signal: dropped.signal },
+			{ signal: listeners.signal },
 		)
 		window.addEventListener(
 			'unhandledrejection',
 			(event) => {
 				this.#output.push(`rejection: ${String(event.reason)}`)
 			},
-			{ signal: dropped.signal },
+			{ signal: listeners.signal },
 		)
 	}
 	stop() {
-		if (this.#intercepted === undefined) return
-		Object.assign(console, this.#intercepted)
-		this.#intercepted = undefined
-		this.#listeners?.abort()
-		this.#listeners = undefined
+		if (this.#state.phase !== 'active') return
+		const { intercepted, listeners } = this.#state
+		this.#state = { phase: 'idle' }
+		Object.assign(console, intercepted)
+		listeners.abort()
 	}
 	record(action: string, trigger: string, result: string) {
-		if (this.#intercepted === undefined) return
+		if (this.#state.phase !== 'active') return
 		this.#steps.push(Object.freeze({ action, trigger, result }))
 	}
 }

@@ -10,7 +10,13 @@ import {
 	waitForAnimations,
 	waitForFrame,
 } from '@src/browser'
-import { createRecorder, requireValue, waitForCondition, waitForDelay } from '@src/core'
+import {
+	createRecorder,
+	executeScenarios,
+	requireValue,
+	waitForCondition,
+	waitForDelay,
+} from '@src/core'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { page } from 'vitest/browser'
 import {
@@ -22,9 +28,16 @@ import {
 	buildDisclosure,
 	buildFileFixture,
 	buildFixture,
+	buildJournalScenarios,
+	buildPortfolioScenarioFactory,
+	buildPortfolioScenarios,
 	buildStylesheet,
 	climbContentEdge,
 	collectFocusStops,
+	collectJournalMatrixCases,
+	collectPortfolioMatrixCases,
+	collectStorageMatrixCases,
+	createJournalScenarioContext,
 	dispatchFromShadow,
 	inferPointerRestoration,
 	MOTION_MARKUP,
@@ -484,4 +497,26 @@ describe('shadow, theme, and disclosure helpers', () => {
 			resetFixtures()
 		}
 	})
+
+	it(
+		'collects live browser matrix cases and runs sequential scenarios for Journal, WebStorage, and Portfolio',
+		{ timeout: 60_000 },
+		async () => {
+			const width = window.innerWidth
+			const height = window.innerHeight
+			try {
+				expect(collectJournalMatrixCases()).toHaveLength(6)
+				expect(collectStorageMatrixCases()).toHaveLength(84)
+				expect(await collectPortfolioMatrixCases('../tmp/capture/setup')).toHaveLength(76)
+				await executeScenarios(buildJournalScenarios(), createJournalScenarioContext)
+				await executeScenarios(
+					buildPortfolioScenarios(),
+					buildPortfolioScenarioFactory('../tmp/capture/setup'),
+				)
+			} finally {
+				resetFixtures()
+				await page.viewport(width, height)
+			}
+		},
+	)
 })

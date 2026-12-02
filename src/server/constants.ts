@@ -1,4 +1,4 @@
-import type { ProgressRelation } from './types.js'
+import type { ProgressRelation, ProgressState } from './types.js'
 
 /**
  * Caps the attempts `removeTree` makes before rethrowing a retryable removal error.
@@ -43,3 +43,18 @@ export const PROGRESS_LABELS: Readonly<Record<ProgressRelation, string>> = Objec
 	bail: 'AFTER-BAIL',
 	later: 'FAILED',
 })
+
+/** Lists every run state a progress reading can report. */
+export const PROGRESS_STATES: readonly ProgressState[] = Object.freeze([
+	'live',
+	'passed',
+	'interrupted',
+	'failed',
+])
+
+/** Lists every failure bail relation a progress reading assigns. */
+export const PROGRESS_RELATIONS: readonly ProgressRelation[] = Object.freeze([
+	'first',
+	'later',
+	'bail',
+])

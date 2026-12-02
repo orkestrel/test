@@ -44,8 +44,12 @@ export class ProgressReporter implements Reporter {
 	readonly #origin = performance.now()
 	readonly #listener: (reason: string) => void
 	readonly #planned = new WeakSet<TestCase>()
-	#vitest: Vitest | undefined
-	#path: string | undefined
+	#state:
+		| { readonly phase: 'idle' }
+		| { readonly phase: 'suppressed' }
+		| { readonly phase: 'active'; readonly vitest: Vitest; readonly path: string } = {
+		phase: 'idle',
+	}
 	#overhead = 0
 
 	constructor() {
@@ -64,10 +68,13 @@ export class ProgressReporter implements Reporter {
 			}
 			// Every instance in one Vitest reads the same file from its config, so only the first writes.
 			const writer = vitest.config.reporters.find((entry) => matchesProgressReporter(entry))
-			if (writer !== undefined && writer !== this) return
-			this.#vitest = vitest
-			this.#path = resolve(vitest.config.root, named)
-			mkdirSync(dirname(this.#path), { recursive: true })
+			if (writer !== undefined && writer !== this) {
+				this.#state = { phase: 'suppressed' }
+				return
+			}
+			const path = resolve(vitest.config.root, named)
+			this.#state = { phase: 'active', vitest, path }
+			mkdirSync(dirname(path), { recursive: true })
 			this.#write({
 				event: 'init',
 				version: PROGRESS_VERSION,
@@ -81,7 +88,7 @@ export class ProgressReporter implements Reporter {
 	// Vitest clears its cancel listeners after `onTestRunStart`, so each run registers on its queued
 	// modules; the listener set holds one copy of the bound listener.
 	onTestModuleQueued(): void {
-		this.#vitest?.onCancel(this.#listener)
+		if (this.#state.phase === 'active') this.#state.vitest.onCancel(this.#listener)
 	}
 
 	onTestRunStart(specifications: readonly TestSpecification[]): void {
@@ -187,11 +194,17 @@ export class ProgressReporter implements Reporter {
 	}
 
 	#error(error: SerializedError): ProgressError {
-		return extractProgressError(error, this.#vitest?.config.root ?? process.cwd())
+		return extractProgressError(
+			error,
+			this.#state.phase === 'active' ? this.#state.vitest.config.root : process.cwd(),
+		)
 	}
 
 	#relative(file: string): string {
-		return normalizeProgressPath(file, this.#vitest?.config.root ?? process.cwd())
+		return normalizeProgressPath(
+			file,
+			this.#state.phase === 'active' ? this.#state.vitest.config.root : process.cwd(),
+		)
 	}
 
 	#stamp(): ProgressStamp {
@@ -208,7 +221,7 @@ export class ProgressReporter implements Reporter {
 	}
 
 	#write(event: ProgressEvent): void {
-		if (this.#path === undefined) return
-		appendFileSync(this.#path, `${JSON.stringify(event)}\n`)
+		if (this.#state.phase !== 'active') return
+		appendFileSync(this.#state.path, `${JSON.stringify(event)}\n`)
 	}
 }

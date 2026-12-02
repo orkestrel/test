@@ -90,12 +90,14 @@ export function buildMatrixRow(
 		const value = parseMatrixValue(held.get(axis.column) ?? '')
 		return value === undefined || value === false ? [] : [{ key: axis.column, value }]
 	})
+	const declared = new Set(axes.map((axis) => axis.column))
 	const said = held.get('state') ?? ''
 	const [word = '', unit, ...rest] = said === '' ? [] : said.split(' ')
 	const state = MATRIX_STATES.find((each) => each === word)
 	const today = parseMatrixValue(held.get('today') ?? '')
-	const effect = held.get('effect') ?? ''
-	const message = held.get('message') ?? ''
+	const effect = declared.has('effect') ? '' : (held.get('effect') ?? '')
+	const scope = declared.has('scope') ? '' : (held.get('scope') ?? '')
+	const message = declared.has('message') ? '' : (held.get('message') ?? '')
 	const row: MatrixRow = {
 		id,
 		checks,
@@ -104,7 +106,7 @@ export function buildMatrixRow(
 		state: state ?? 'out',
 		...(unit === undefined ? {} : { unit }),
 		...(today === undefined ? {} : { today }),
-		...(effect === '' ? {} : { effect, scope: held.get('scope') ?? '', message }),
+		...(effect === '' ? {} : { effect, scope, message }),
 		...(section === undefined || section === '' ? {} : { section }),
 	}
 	const unknown = header.filter(
@@ -135,8 +137,7 @@ export function buildMatrixRow(
 		],
 		[
 			'outcome',
-			effect !== '' &&
-				(!MATRIX_EFFECTS.includes(effect) || (row.scope ?? '') === '' || message === ''),
+			effect !== '' && (!MATRIX_EFFECTS.includes(effect) || scope === '' || message === ''),
 			'an effect is a restriction, a referral, or a condition, with its scope and its message',
 		],
 	]

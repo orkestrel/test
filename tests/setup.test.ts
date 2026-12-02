@@ -19,8 +19,12 @@ import {
 	Disclosure,
 	ignoreEvent,
 	isSerializableRecord,
+	JOURNAL_EVENTS,
+	JOURNAL_PHASES,
 	normalizeComments,
 	parseSchema,
+	PORTFOLIO_DOORS,
+	PORTFOLIO_SLOTS,
 	readFixtureValue,
 	renderKeys,
 	rewriteWindowsAbsolutePath,
@@ -28,6 +32,8 @@ import {
 	ScriptedEventSource,
 	ScriptedLoader,
 	serializeSchema,
+	STORAGE_OPERATIONS,
+	STORAGE_QUOTAS,
 	TestCounter,
 	TestLineParser,
 	TestValue,
@@ -276,5 +282,30 @@ describe('signal and disclosure helpers', () => {
 		expect(parser.parse('al')).toStrictEqual([])
 		expect(parser.parse('pha\n\nbe')).toStrictEqual(['alpha'])
 		expect(parser.parse('ta\n')).toStrictEqual(['beta'])
+	})
+})
+
+describe('browser verification catalogs', () => {
+	it('freezes Journal, Portfolio, and WebStorage matrix verification catalogs', () => {
+		expect(Object.isFrozen(JOURNAL_PHASES)).toBe(true)
+		expect(Object.isFrozen(JOURNAL_EVENTS)).toBe(true)
+		expect(Object.isFrozen(PORTFOLIO_SLOTS)).toBe(true)
+		expect(Object.isFrozen(PORTFOLIO_DOORS)).toBe(true)
+		expect(Object.isFrozen(STORAGE_OPERATIONS)).toBe(true)
+		expect(Object.isFrozen(STORAGE_QUOTAS)).toBe(true)
+		expect(JOURNAL_PHASES).toStrictEqual(['idle', 'active'])
+		expect(JOURNAL_EVENTS).toStrictEqual(['start', 'record', 'stop'])
+		expect(PORTFOLIO_SLOTS).toStrictEqual(['unregistered', 'ready', 'pending', 'observed'])
+		expect(PORTFOLIO_DOORS).toStrictEqual(['place', 'view'])
+		expect(STORAGE_OPERATIONS).toStrictEqual([
+			'length',
+			'getItem',
+			'key',
+			'setItem',
+			'removeItem',
+			'clear',
+			'permit',
+		])
+		expect(STORAGE_QUOTAS).toStrictEqual(['unbounded', 'available', 'exhausted'])
 	})
 })

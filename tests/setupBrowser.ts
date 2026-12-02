@@ -1,11 +1,35 @@
-import type { CaptureVariant } from '@src/browser'
-import type { StateScenario } from '@src/core'
-import { createRecorder, requireValue, waitForCondition } from '@src/core'
-import { TestValue } from './setup.js'
+import type { CaptureVariant, JournalInterface, PortfolioInterface } from '@src/browser'
+import type { MatrixCase, StateScenario } from '@src/core'
+import type {
+	JournalEvent,
+	JournalPhase,
+	PortfolioDoor,
+	PortfolioSlot,
+	StorageOperation,
+} from './setup.js'
+import {
+	buildMatrixSubjects,
+	captureError,
+	captureProduction,
+	createRecorder,
+	requireValue,
+	waitForCondition,
+} from '@src/core'
+import {
+	JOURNAL_EVENTS,
+	JOURNAL_PHASES,
+	PORTFOLIO_DOORS,
+	STORAGE_OPERATIONS,
+	STORAGE_QUOTAS,
+	TestValue,
+} from './setup.js'
 import {
 	clickAccessible,
 	clickDisclosure,
 	collectClippingAncestors,
+	createJournal,
+	createPortfolio,
+	createStorage,
 	readClipEdge,
 	readAccessibilityNode,
 	readName,
@@ -1290,4 +1314,437 @@ export function scanVeneerLayers(
 		}
 	}
 	return scanned
+}
+
+/** Collects live `MatrixCase` observations for every `Journal` `(from, event)` transition. */
+export function collectJournalMatrixCases(): readonly MatrixCase[] {
+	const baselineLog = console.log
+	const cases: MatrixCase[] = []
+	for (const from of JOURNAL_PHASES) {
+		for (const event of JOURNAL_EVENTS) {
+			const journal = createJournal()
+			try {
+				if (from === 'idle') {
+					journal.start()
+					journal.record('seed', 'button', 'ok')
+					console.debug('seed')
+					journal.stop()
+				} else {
+					journal.start()
+					journal.record('seed', 'button', 'ok')
+					console.debug('seed')
+				}
+				const beforeSteps = journal.steps.length
+				const beforeOutput = journal.output.length
+				const wrappedBefore = console.log
+				if (event === 'start') journal.start()
+				else if (event === 'record') journal.record('step', 'trigger', 'done')
+				else journal.stop()
+
+				const afterSteps = journal.steps.length
+				const afterOutput = journal.output.length
+				const wrapped = console.log !== baselineLog
+				const doubleWrapped =
+					from === 'active' && event === 'start' && console.log !== wrappedBefore
+				const recorded = afterSteps > beforeSteps ? 'yes' : 'no'
+				const buffers =
+					afterSteps === 0 && afterOutput === 0
+						? 'cleared'
+						: afterSteps > beforeSteps
+							? 'appended'
+							: afterSteps === beforeSteps && afterOutput === beforeOutput
+								? 'preserved'
+								: 'unexpected'
+				journal.record('probe', 'probe', 'probe')
+				const to: JournalPhase = journal.steps.length > afterSteps ? 'active' : 'idle'
+				cases.push({
+					label: `journal:${from}+${event}`,
+					subject: { from, event },
+					observed: {
+						to,
+						recorded,
+						wrapped: doubleWrapped ? 'double' : wrapped ? 'yes' : 'no',
+						buffers,
+					},
+				})
+			} finally {
+				journal.stop()
+			}
+		}
+	}
+	return cases
+}
+
+/** Executes one storage operation against a live `WebStorage` instance and classifies outcome. */
+function runStorageOperation(
+	store: ReturnType<typeof createStorage>,
+	operation: StorageOperation,
+): 'allowed' | 'denied' | 'overflow' {
+	const error = captureError(() => {
+		if (operation === 'length') void store.length
+		else if (operation === 'getItem') store.getItem('existing')
+		else if (operation === 'key') store.key(0)
+		else if (operation === 'setItem') store.setItem('added', '2')
+		else if (operation === 'removeItem') store.removeItem('existing')
+		else if (operation === 'clear') store.clear()
+		else store.permit()
+	})
+	if (error === undefined) return 'allowed'
+	if (error instanceof DOMException && error.name === 'QuotaExceededError') return 'overflow'
+	return 'denied'
+}
+
+/** Collects live `MatrixCase` observations across all 84 `WebStorage` condition combinations. */
+export function collectStorageMatrixCases(): readonly MatrixCase[] {
+	const subjects = buildMatrixSubjects({
+		reads: [true, false],
+		writes: [true, false],
+		quota: STORAGE_QUOTAS,
+		operation: STORAGE_OPERATIONS,
+	})
+	return subjects.map((subject, index) => {
+		const reads = subject.reads === true
+		const writes = subject.writes === true
+		const quota = String(subject.quota)
+		const operation = String(subject.operation)
+		const initialQuota = quota === 'unbounded' ? undefined : quota === 'available' ? 2 : 0
+		const store = createStorage({
+			reads,
+			writes,
+			values: { existing: '1' },
+			...(initialQuota === undefined ? {} : { quota: initialQuota }),
+		})
+		const typedOperation = STORAGE_OPERATIONS.find((entry) => entry === operation)
+		const outcome = runStorageOperation(store, requireValue(typedOperation))
+		store.permit()
+		const firstProbe = captureError(() => {
+			store.setItem('probe-1', 'v')
+		})
+		const secondProbe = captureError(() => {
+			store.setItem('probe-2', 'v')
+		})
+		const remaining =
+			firstProbe !== undefined
+				? 'exhausted'
+				: secondProbe !== undefined
+					? 'decremented'
+					: quota === 'unbounded'
+						? 'unbounded'
+						: 'available'
+		return {
+			label: `storage-${index + 1}:${quota}+${operation}`,
+			subject,
+			observed: { outcome, remaining },
+		}
+	})
+}
+
+/** Maps a portfolio invocation error or observation to a matrix `(to, outcome, writes)` tuple. */
+function classifyPortfolioResult(
+	from: PortfolioSlot,
+	error: unknown,
+	beforeObserved: number,
+	beforePaths: number,
+	portfolio: PortfolioInterface,
+): {
+	readonly to: PortfolioSlot
+	readonly outcome: string
+	readonly writes: 'yes' | 'no'
+} {
+	if (error !== undefined) {
+		const message = error instanceof Error ? error.message : String(error)
+		if (message.includes('not registered')) {
+			return { to: 'unregistered', outcome: 'unregistered', writes: 'no' }
+		}
+		if (message.includes('already placed')) {
+			return { to: from, outcome: 'placed', writes: 'no' }
+		}
+		return { to: 'ready', outcome: 'unrolled', writes: 'no' }
+	}
+	const wrote = portfolio.paths.length > beforePaths
+	return {
+		to: portfolio.observed.length > beforeObserved ? 'observed' : from,
+		outcome: wrote ? 'written' : 'accepted',
+		writes: wrote ? 'yes' : 'no',
+	}
+}
+
+/** Collects live `MatrixCase` observations across `Portfolio` admission and transition rules. */
+export async function collectPortfolioMatrixCases(
+	directory: string,
+): Promise<readonly MatrixCase[]> {
+	const variant = requireValue(VARIANTS[0])
+	buildFixture('<main><p>Portfolio matrix fixture</p></main>')
+	const cases: MatrixCase[] = []
+	try {
+		const combinations = buildMatrixSubjects({
+			door: PORTFOLIO_DOORS,
+			enabled: [true, false],
+			projection: ['all', 'selected', 'other'],
+			unrolled: [true, false],
+		})
+		for (const combo of combinations) {
+			const door: PortfolioDoor = combo.door === 'view' ? 'view' : 'place'
+			const enabled = combo.enabled === true
+			const projection = String(combo.projection)
+			const unrolled = combo.unrolled === true
+			const target = projection === 'other' ? 'other-state' : 'ready-state'
+			const portfolio = createPortfolio({
+				states: ['ready-state', 'other-state'],
+				...(projection === 'all' ? {} : { state: 'ready-state' }),
+				variants: [variant],
+				variant: variant.name,
+				directory,
+				enabled,
+				unrolled,
+			})
+
+			const unregisteredResult = await captureProduction(() =>
+				door === 'place' ? portfolio.place('missing-state') : portfolio.view('missing-state'),
+			)
+			cases.push({
+				label: `portfolio:unregistered+${door}+${String(enabled)}+${projection}+${String(unrolled)}`,
+				subject: { from: 'unregistered', ...combo },
+				observed: classifyPortfolioResult(
+					'unregistered',
+					unregisteredResult.status === 'rejected' ? unregisteredResult.reason : undefined,
+					portfolio.observed.length,
+					portfolio.paths.length,
+					portfolio,
+				),
+			})
+
+			const beforeReadyObserved = portfolio.observed.length
+			const beforeReadyPaths = portfolio.paths.length
+			const readyResult = await captureProduction(() =>
+				door === 'place' ? portfolio.place(target) : portfolio.view(target),
+			)
+			const readyObserved = classifyPortfolioResult(
+				'ready',
+				readyResult.status === 'rejected' ? readyResult.reason : undefined,
+				beforeReadyObserved,
+				beforeReadyPaths,
+				portfolio,
+			)
+			cases.push({
+				label: `portfolio:ready+${door}+${String(enabled)}+${projection}+${String(unrolled)}`,
+				subject: { from: 'ready', ...combo },
+				observed: readyObserved,
+			})
+
+			if (!portfolio.observed.includes(target)) {
+				await captureProduction(() => portfolio.place(target))
+			}
+			const beforeObsObserved = portfolio.observed.length
+			const beforeObsPaths = portfolio.paths.length
+			const observedResult = await captureProduction(() =>
+				door === 'place' ? portfolio.place(target) : portfolio.view(target),
+			)
+			cases.push({
+				label: `portfolio:observed+${door}+${String(enabled)}+${projection}+${String(unrolled)}`,
+				subject: { from: 'observed', ...combo },
+				observed: classifyPortfolioResult(
+					'observed',
+					observedResult.status === 'rejected' ? observedResult.reason : undefined,
+					beforeObsObserved,
+					beforeObsPaths,
+					portfolio,
+				),
+			})
+		}
+
+		for (const door of PORTFOLIO_DOORS) {
+			for (const unrolled of [false, true]) {
+				const portfolio = createPortfolio({
+					states: ['pending-state'],
+					variants: [variant],
+					variant: variant.name,
+					directory,
+					enabled: true,
+					unrolled,
+				})
+				const inflight = portfolio.place('pending-state')
+				try {
+					const beforePendingObserved = portfolio.observed.length
+					const beforePendingPaths = portfolio.paths.length
+					const pendingResult = await captureProduction(() =>
+						door === 'place' ? portfolio.place('pending-state') : portfolio.view('pending-state'),
+					)
+					cases.push({
+						label: `portfolio:pending+${door}+${String(unrolled)}`,
+						subject: {
+							from: 'pending',
+							door,
+							enabled: true,
+							projection: 'all',
+							unrolled,
+						},
+						observed: classifyPortfolioResult(
+							'pending',
+							pendingResult.status === 'rejected' ? pendingResult.reason : undefined,
+							beforePendingObserved,
+							beforePendingPaths,
+							portfolio,
+						),
+					})
+				} finally {
+					await inflight
+				}
+			}
+		}
+	} finally {
+		resetFixtures()
+	}
+	return cases
+}
+
+/** Holds the live fixture driven by a sequential `Journal` scenario row. */
+export interface JournalScenarioContext {
+	/** Holds the live journal under test. */
+	readonly journal: JournalInterface
+	/** Captures the original `console.log` reference before starting. */
+	readonly baselineLog: typeof console.log
+}
+
+/** Creates a fresh `JournalScenarioContext` from the global console reference. */
+export function createJournalScenarioContext(): JournalScenarioContext {
+	return { journal: createJournal(), baselineLog: console.log }
+}
+
+/** Builds sequential `StateScenario` rows proving all `Journal` transitions in Chromium. */
+export function buildJournalScenarios(): ReadonlyArray<
+	StateScenario<JournalPhase, JournalEvent, JournalScenarioContext>
+> {
+	const transitions: ReadonlyArray<{
+		readonly name: string
+		readonly from: JournalPhase
+		readonly event: JournalEvent
+		readonly to: JournalPhase
+	}> = [
+		{ name: 'journal-1', from: 'idle', event: 'start', to: 'active' },
+		{ name: 'journal-2', from: 'active', event: 'start', to: 'active' },
+		{ name: 'journal-3', from: 'idle', event: 'record', to: 'idle' },
+		{ name: 'journal-4', from: 'active', event: 'record', to: 'active' },
+		{ name: 'journal-5', from: 'idle', event: 'stop', to: 'idle' },
+		{ name: 'journal-6', from: 'active', event: 'stop', to: 'idle' },
+	]
+	return transitions.map((transition) => ({
+		transition,
+		arrange({ journal }, state) {
+			if (state === 'active') journal.start()
+		},
+		act({ journal }, event) {
+			if (event === 'start') journal.start()
+			else if (event === 'record') journal.record('act', 'trigger', 'ok')
+			else journal.stop()
+		},
+		assert({ journal, baselineLog }, state) {
+			try {
+				const before = journal.steps.length
+				journal.record('probe', 'probe', 'probe')
+				const isActive = journal.steps.length > before
+				if (state === 'active' && (!isActive || console.log === baselineLog)) {
+					throw new Error('Expected active state and wrapped console')
+				}
+				if (state === 'idle' && (isActive || console.log !== baselineLog)) {
+					throw new Error('Expected idle state and restored console')
+				}
+			} finally {
+				journal.stop()
+			}
+		},
+	}))
+}
+
+/** Holds the live fixture driven by a sequential `Portfolio` scenario row. */
+export interface PortfolioScenarioContext {
+	/** Holds the live portfolio under test. */
+	readonly portfolio: PortfolioInterface
+	/** Names the state identifier exercised by this scenario. */
+	readonly target: string
+	/** Collects any refusal thrown during `act`. */
+	readonly errors: unknown[]
+	/** Holds in-flight promises started by `arrange` so `assert` settles them cleanly. */
+	readonly inflight: Array<Promise<string | undefined>>
+}
+
+/** Creates a `StateScenario` context builder for `Portfolio` transitions into `directory`. */
+export function buildPortfolioScenarioFactory(
+	directory: string,
+): (
+	scenario: StateScenario<PortfolioSlot, PortfolioDoor, PortfolioScenarioContext>,
+) => PortfolioScenarioContext {
+	return (scenario) => {
+		const variant = requireValue(VARIANTS[0])
+		const unrolled = scenario.transition.name === 'portfolio-unrolled-view'
+		const portfolio = createPortfolio({
+			states: ['ready-state'],
+			variants: [variant],
+			variant: variant.name,
+			directory,
+			enabled: scenario.transition.from === 'pending',
+			unrolled,
+		})
+		const target = scenario.transition.from === 'unregistered' ? 'missing-state' : 'ready-state'
+		return { portfolio, target, errors: [], inflight: [] }
+	}
+}
+
+/** Builds sequential `StateScenario` rows proving `Portfolio` slot transitions in Chromium. */
+export function buildPortfolioScenarios(): ReadonlyArray<
+	StateScenario<PortfolioSlot, PortfolioDoor, PortfolioScenarioContext>
+> {
+	const transitions: ReadonlyArray<{
+		readonly name: string
+		readonly from: PortfolioSlot
+		readonly event: PortfolioDoor
+		readonly to: PortfolioSlot
+	}> = [
+		{
+			name: 'portfolio-unregistered-place',
+			from: 'unregistered',
+			event: 'place',
+			to: 'unregistered',
+		},
+		{
+			name: 'portfolio-unregistered-view',
+			from: 'unregistered',
+			event: 'view',
+			to: 'unregistered',
+		},
+		{ name: 'portfolio-ready-place', from: 'ready', event: 'place', to: 'observed' },
+		{ name: 'portfolio-ready-view', from: 'ready', event: 'view', to: 'observed' },
+		{ name: 'portfolio-unrolled-view', from: 'ready', event: 'view', to: 'ready' },
+		{ name: 'portfolio-observed-place', from: 'observed', event: 'place', to: 'observed' },
+		{ name: 'portfolio-pending-place', from: 'pending', event: 'place', to: 'pending' },
+	]
+	return transitions.map((transition) => ({
+		transition,
+		async arrange({ portfolio, target, inflight }, state) {
+			if (state === 'observed') await portfolio.place(target)
+			if (state === 'pending') inflight.push(portfolio.place(target))
+		},
+		async act({ portfolio, target, errors }, event) {
+			const result = await captureProduction(() =>
+				event === 'place' ? portfolio.place(target) : portfolio.view(target),
+			)
+			if (result.status === 'rejected') errors.push(result.reason)
+		},
+		async assert({ portfolio, target, errors, inflight }, state) {
+			try {
+				if (state === 'observed' && portfolio.observed.includes(target) && errors.length === 0) {
+					return
+				}
+				if (state === 'observed' && errors.length === 1) return
+				if (state === 'unregistered' && errors.length === 1) return
+				if (state === 'pending' && errors.length === 1) return
+				if (state === 'ready' && errors.length === 1 && !portfolio.observed.includes(target)) return
+				throw new Error(
+					`Unexpected portfolio scenario state=${state} errors=${String(errors.length)}`,
+				)
+			} finally {
+				await Promise.allSettled(inflight)
+			}
+		},
+	}))
 }

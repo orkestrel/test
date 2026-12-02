@@ -539,4 +539,38 @@ describe('matrix scanners', () => {
 		expect(kept.rows.map((row) => row.id)).toStrictEqual(['doors-1', 'doors-3'])
 		expect(filterMatrixRows(matrix, () => false).rows).toStrictEqual([])
 	})
+
+	it('treats declared axes named effect, scope, or message as conditions instead of fixed metadata', () => {
+		const declared = parseMatrix(
+			'meta',
+			[
+				'# Meta',
+				'',
+				'Whether declared axes sharing fixed column names evaluate cleanly.',
+				'',
+				'## Reading',
+				'',
+				'- Each row matches declared conditions.',
+				'',
+				'## Axes',
+				'',
+				'| column  | part      | from                 |',
+				'| ------- | --------- | -------------------- |',
+				'| effect  | condition | Boolean effect flag  |',
+				'| scope   | condition | Boolean scope flag   |',
+				'| message | condition | Boolean message flag |',
+				'| valid   | outcome   | `yes` or `no`        |',
+				'',
+				'## Rules',
+				'',
+				'| id     | effect | scope | message | valid | why             | state | today |',
+				'| ------ | ------ | ----- | ------- | ----- | --------------- | ----- | ----- |',
+				'| meta-1 | true   | false | true    | yes   | Treated as axis. | holds |       |',
+			].join('\n'),
+		)
+		expect(scanMatrix(declared)).toStrictEqual([])
+		expect(
+			resolveMatrix(declared, { effect: true, scope: false, message: true }, 'ruled'),
+		).toStrictEqual({ valid: 'yes' })
+	})
 })
