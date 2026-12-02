@@ -48,7 +48,7 @@ export const STATECHART_ATTRIBUTES = Object.freeze({
  *
  * @remarks
  * `pending` is what a harness carries while its inventory is incomplete: written at construction
- * and replaced as soon as every declared row has rendered its `scenario` element and the root
+ * and replaced after every declared row has rendered its `scenario` element and the root
  * carries the row count. A gate that finds it has found a harness whose rows never mounted. `idle`
  * is a mounted harness standing ready, its tally at zero and nothing running. `running` is a run in
  * flight. `passed` and `failed` are the two terminal readings, so a gate waits for membership in

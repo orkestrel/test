@@ -106,7 +106,7 @@ export function build<K extends keyof HTMLElementTagNameMap>(
  * What this buys is the composition, not the attachment: the `append` method returns `void`, and
  * this hands the element back, so it fits where an expression is expected. The {@link render} helper
  * returns its fixture through it, and the {@link parseCSSColor} helper probes through
- * `mount(build('span'))`. A bare `append` call breaks each of those call sites.
+ * `mount(build('span'))`. A bare `append` call fails each of those call sites.
  *
  * Being connected is what the attachment then buys: `getComputedStyle` resolves against the shipped
  * cascade, custom properties inherit from `:root`, and the element lays out a real box. A detached

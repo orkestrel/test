@@ -25,7 +25,7 @@ import { Teardown } from './Teardown.js'
  * - The property proxy makes a named property read throw.
  * - The key proxy makes key enumeration throw.
  * - The prototype proxy makes a prototype read throw.
- * - The null-prototype record breaks a direct `hasOwnProperty` call.
+ * - The null-prototype record makes a direct `hasOwnProperty` call throw.
  * - The array-target proxy passes an array check and makes an index read throw.
  * - The self-referential array makes JSON collection serialization throw.
  * - The sparse array violates the assumption that every index is enumerable.

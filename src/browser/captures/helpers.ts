@@ -1187,7 +1187,7 @@ export async function releaseMedia(): Promise<void> {
  * window's height from being culled. The {@link computeOffset} function computes that move. The
  * offset is written on that frame's own `style` attribute, where it outranks the placement the
  * {@link stagePane} function makes, and it depends on that placement's fixed position. The attribute
- * is restored as soon as the screenshot settles. An element inside the window, or too large for it,
+ * is restored after the screenshot settles. An element inside the window, or too large for it,
  * is not offset.
  *
  * The capture sends no pointer input. The staging lifts the tester to the window's origin, a scroll

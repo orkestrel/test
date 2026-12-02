@@ -125,7 +125,7 @@ export interface Matrix {
 export type MatrixSubject = Readonly<Record<string, MatrixValue>>
 
 /** Names the three-valued evaluation result of checking one condition or row against a subject. */
-export type MatrixReading = 'met' | 'unmet' | 'unread'
+export type MatrixVerdict = 'met' | 'unmet' | 'unread'
 
 /** Pairs a subject with what the real implementation was observed to produce for it. */
 export interface MatrixCase {
@@ -217,7 +217,7 @@ export interface MatrixReasonRuleResult {
 	/** Holds the evaluated rule identifier. */
 	readonly id: string
 	/** Holds whether the rule was met, unmet, or unread. */
-	readonly state: MatrixReading
+	readonly state: MatrixVerdict
 }
 
 /** Summarizes one subject evaluation returned by a {@link MatrixReasonEngine}. */

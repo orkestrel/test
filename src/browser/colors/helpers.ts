@@ -782,7 +782,7 @@ export function readContrast(element: Element, floor?: RGBA): number {
  *
  * Only chrome the cascade paints is measured — an `outline` with a real style and width, and the
  * first color in a `box-shadow`. A control left the browser's own `outline-style: auto` ring reports
- * `undefined`, because that ring's two tones are guaranteed against any backdrop and its computed
+ * `undefined`, because that ring's two tones hold contrast against any backdrop and its computed
  * color names neither. A focus style that only changes the control's own fill reports `undefined`
  * too: the resting fill is gone by the time focus is on the control, and this never moves focus to
  * go and read it.

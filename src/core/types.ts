@@ -1,8 +1,8 @@
-/** Holds the latest produced text and producer refusal across a retry history. */
+/** Holds the last produced text and producer refusal across a retry history. */
 export interface RetryObservation {
-	/** Holds the latest rendered value, when a producer has returned. */
+	/** Holds the last rendered value, when a producer has returned. */
 	readonly last: string | undefined
-	/** Holds the latest refusal, preserved across successful producer calls. */
+	/** Holds the last refusal, preserved across successful producer calls. */
 	readonly cause: unknown
 }
 
@@ -262,7 +262,7 @@ export interface JourneyVariant {
  * @remarks
  * Each arm is observable from the harness root alone, which is what lets a gate outside the page
  * decide from the markup rather than from anything the harness tells it. `pending` is a harness
- * whose inventory is incomplete: it is written at construction and replaced as soon as every
+ * whose inventory is incomplete: it is written at construction and replaced after every
  * declared row has rendered and the root carries the row count, so a gate that reads it has found a
  * harness whose rows never mounted. `idle` is a mounted harness standing ready with nothing
  * running. `running` is a run in flight. `passed` and `failed` are the two terminal readings, so a

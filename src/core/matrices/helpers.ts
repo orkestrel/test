@@ -9,7 +9,6 @@ import type {
 	MatrixFinding,
 	MatrixOutcome,
 	MatrixOwed,
-	MatrixReading,
 	MatrixReasonEngine,
 	MatrixRow,
 	MatrixRule,
@@ -21,6 +20,7 @@ import type {
 	MatrixTraceUnread,
 	MatrixTransitionOptions,
 	MatrixValue,
+	MatrixVerdict,
 } from './types.js'
 import { canonicalStringify } from '@orkestrel/contract'
 import { MATRIX_EFFECTS, MATRIX_FIXED, MATRIX_STATES } from './constants.js'
@@ -212,7 +212,7 @@ export function matchesMatrixValue(check: MatrixCheck, held: MatrixValue): boole
  * @returns `'met'`, `'unmet'`, or `'unread'` when the field is missing or incompatible with the
  * comparison operator.
  */
-export function readMatrixCheck(check: MatrixCheck, subject: MatrixSubject): MatrixReading {
+export function readMatrixCheck(check: MatrixCheck, subject: MatrixSubject): MatrixVerdict {
 	const held = Object.hasOwn(subject, check.field) ? subject[check.field] : undefined
 	if (held === undefined) return 'unread'
 	if (typeof held === 'number' && !Number.isFinite(held)) return 'unread'
@@ -246,7 +246,7 @@ export function readMatrixCheck(check: MatrixCheck, subject: MatrixSubject): Mat
  * @param subject - The subject record.
  * @returns `'unmet'` if any check fails, `'unread'` if none fails and any is unread, or `'met'`.
  */
-export function readMatrixRow(row: MatrixRow, subject: MatrixSubject): MatrixReading {
+export function readMatrixRow(row: MatrixRow, subject: MatrixSubject): MatrixVerdict {
 	const read = row.checks.map((check) => readMatrixCheck(check, subject))
 	if (read.includes('unmet')) return 'unmet'
 	return read.includes('unread') ? 'unread' : 'met'

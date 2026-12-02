@@ -481,7 +481,7 @@ export interface ProgressRun {
 	 */
 	readonly rate: number | undefined
 	/**
-	 * Holds the estimated milliseconds left, or `undefined` once the run ended, before a rate exists,
+	 * Holds the estimated milliseconds left, or `undefined` after the run ended, before a rate exists,
 	 * or while a module is still uncollected.
 	 */
 	readonly remaining: number | undefined
@@ -544,9 +544,9 @@ export interface NodeScriptResult {
 
 /** Views the child-process members needed to test exit state, kill a live process, and await its `exit` event. */
 export interface ChildHandle {
-	/** Reports the process exit code once terminated normally, or `null` while running. */
+	/** Reports the process exit code after it terminates normally, or `null` while running. */
 	readonly exitCode: number | null
-	/** Reports the terminating signal once signalled, or `null` while running. */
+	/** Reports the terminating signal after it is signalled, or `null` while running. */
 	readonly signalCode: NodeJS.Signals | null
 	/** Holds the operating-system process identifier when spawned. */
 	readonly pid?: number | undefined
@@ -554,7 +554,7 @@ export interface ChildHandle {
 	 * Subscribes a one-shot exit listener.
 	 *
 	 * @param event - The `'exit'` event name.
-	 * @param listener - Callback invoked once the process exits.
+	 * @param listener - Callback invoked after the process exits.
 	 */
 	once(event: 'exit', listener: () => void): unknown
 	/**

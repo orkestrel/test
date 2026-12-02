@@ -1582,7 +1582,7 @@ export function terminatePid(pid: number | undefined): void {
  *
  * @param child - The child process handle to inspect, signal, and wait on.
  * @param timeout - The maximum wait in milliseconds after signalling; defaults to `5_000`.
- * @returns A promise resolving once the handle has exited or settling immediately when `exitCode` or `signalCode` is already set.
+ * @returns A promise resolving after the handle has exited or settling immediately when `exitCode` or `signalCode` is already set.
  * @throws An `Error` when `timeout` is invalid per {@link checkBounds}, or when `exit` does not fire within `timeout` milliseconds.
  * @example
  * ```ts
