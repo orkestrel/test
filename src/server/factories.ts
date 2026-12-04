@@ -211,10 +211,10 @@ export async function createLoopback(server: Server): Promise<LoopbackInterface>
 	}
 
 	const port = address.port
-	const loopback = new Loopback(server)
+	const loopback = new Loopback(server, port)
 	return {
-		url: `http://127.0.0.1:${port}`,
-		port,
+		url: loopback.url,
+		port: loopback.port,
 		destroy: loopback.destroy.bind(loopback),
 	}
 }

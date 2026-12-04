@@ -1,8 +1,8 @@
-import type { StorageOptions } from './types.js'
+import type { StorageOptions, WebStorageInterface } from './types.js'
 import { buildDenial } from './helpers.js'
 
 /** Owns permissions, values, and quota behind a Web Storage projection. */
-export class WebStorage {
+export class WebStorage implements WebStorageInterface {
 	readonly #values: Map<string, string>
 	#reads: boolean
 	#writes: boolean
