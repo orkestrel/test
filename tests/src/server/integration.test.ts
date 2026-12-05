@@ -10,6 +10,62 @@ import {
 	runVitestFixture,
 } from '../../setupServer.js'
 
+describe('createProgressPlugin teeing', { timeout: 30_000 }, () => {
+	it('tees identical NDJSON output beside ORKESTREL_PROGRESS_FILE under capture flags', async ({
+		onTestFinished,
+	}) => {
+		const scratch = await createServerFixture('plugin-tee-')
+		onTestFinished(() => scratch.destroy())
+		const teePath = join(scratch.path, 'env', 'tee.jsonl')
+		const run = runVitestFixture(
+			scratch,
+			renderPluginConfig({ root: true, projects: false, listed: false, named: true, path: false }),
+			CAPTURE_FLAGS,
+			{ ORKESTREL_PROGRESS_FILE: teePath },
+		)
+		expect([run.result.status, readOutput(run.result)]).toStrictEqual([0, expect.any(String)])
+		expect(run.instances).toBe(1)
+		expect(run.progress).toBeDefined()
+		const secondaryText = scratch.read(teePath)
+		expect(secondaryText).toBe(run.progress)
+		const events = extractProgressEvents(secondaryText ?? '')
+		expect([events.at(0)?.event, events.at(-1)?.event]).toStrictEqual(['init', 'end'])
+		expect(events.filter((entry) => entry.event === 'init')).toHaveLength(1)
+		expect(events.filter((entry) => entry.event === 'end')).toHaveLength(1)
+		expect(readProgress(teePath)).toEqual(readProgress(join(scratch.path, 'progress.jsonl')))
+		expect(JSON.parse(run.report ?? 'null')).toMatchObject({
+			success: true,
+			numTotalTests: 2,
+			numPassedTests: 2,
+		})
+	})
+
+	it('deduplicates plugin capture output when outputFile.progress and ORKESTREL_PROGRESS_FILE target one file', async ({
+		onTestFinished,
+	}) => {
+		const scratch = await createServerFixture('plugin-dedup-')
+		onTestFinished(() => scratch.destroy())
+		const run = runVitestFixture(
+			scratch,
+			renderPluginConfig({ root: true, projects: false, listed: false, named: true, path: false }),
+			CAPTURE_FLAGS,
+			{ ORKESTREL_PROGRESS_FILE: './sub/../progress.jsonl' },
+		)
+		expect([run.result.status, readOutput(run.result)]).toStrictEqual([0, expect.any(String)])
+		expect(run.instances).toBe(1)
+		expect(run.progress).toBeDefined()
+		const events = extractProgressEvents(run.progress ?? '')
+		expect([events.at(0)?.event, events.at(-1)?.event]).toStrictEqual(['init', 'end'])
+		expect(events.filter((entry) => entry.event === 'init')).toHaveLength(1)
+		expect(events.filter((entry) => entry.event === 'end')).toHaveLength(1)
+		expect(JSON.parse(run.report ?? 'null')).toMatchObject({
+			success: true,
+			numTotalTests: 2,
+			numPassedTests: 2,
+		})
+	})
+})
+
 // Each case builds the server entry and spawns a Vitest process, which costs about half a second
 // alone and more under a full suite.
 describe('the progress plugin in a spawned Vitest run', { timeout: 30_000 }, () => {

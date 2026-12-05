@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { createVitest } from 'vitest/node'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
 	computeProgress,
+	createProgressPlugin,
 	createScratch,
 	extractProgressEvents,
 	filterProgressEvents,
@@ -499,4 +502,188 @@ describe('ProgressReporter', () => {
 			expect(run.result.stderr).toContain('0 passed, 2 failed, 2 skipped')
 		},
 	)
+
+	it('tees identical NDJSON lines to primary and ORKESTREL_PROGRESS_FILE in primary-first order', async () => {
+		const scratch = createScratch({
+			prefix: 'progress-tee-',
+			files: { 'one.test.js': "it('passes', () => {})\n" },
+		})
+		const exit = process.exitCode
+		const primary = join(scratch.path, 'primary', 'progress.jsonl')
+		const secondary = join(scratch.path, 'env', 'tee.jsonl')
+		try {
+			const vitest = await createVitest('test', {
+				root: scratch.path,
+				config: false,
+				watch: false,
+				globals: true,
+				include: ['*.test.js'],
+				outputFile: { progress: 'ignored.jsonl' },
+				reporters: [
+					new ProgressReporter({
+						file: primary,
+						mode: 'silent',
+						environment: { ORKESTREL_PROGRESS_FILE: secondary },
+					}),
+				],
+			})
+			try {
+				await vitest.start()
+			} finally {
+				await vitest.close()
+			}
+			const primaryText = readFileSync(primary, 'utf8')
+			const secondaryText = readFileSync(secondary, 'utf8')
+			expect(secondaryText).toBe(primaryText)
+			const primaryEvents = extractProgressEvents(primaryText)
+			expect(primaryEvents.at(0)?.event).toBe('init')
+			expect(primaryEvents.at(-1)?.event).toBe('end')
+			expect(extractProgressEvents(secondaryText)).toEqual(primaryEvents)
+			expect(readProgress(secondary)).toEqual(readProgress(primary))
+		} finally {
+			process.exitCode = exit
+			scratch.destroy()
+		}
+	})
+
+	it('tees outputFile.progress with ORKESTREL_PROGRESS_FILE when plugin options.file is empty', async () => {
+		const scratch = createScratch({
+			prefix: 'progress-plugin-tee-',
+			files: { 'one.test.js': "it('passes', () => {})\n" },
+		})
+		const exit = process.exitCode
+		const primary = join(scratch.path, 'output-progress.jsonl')
+		const secondary = join(scratch.path, 'env-progress.jsonl')
+		try {
+			const vitest = await createVitest(
+				'test',
+				{
+					root: scratch.path,
+					config: false,
+					watch: false,
+					globals: true,
+					include: ['*.test.js'],
+					outputFile: { progress: 'output-progress.jsonl' },
+					reporters: ['dot'],
+				},
+				{
+					plugins: [
+						createProgressPlugin({
+							file: '',
+							mode: 'silent',
+							environment: { ORKESTREL_PROGRESS_FILE: secondary },
+						}),
+					],
+				},
+			)
+			try {
+				await vitest.start()
+			} finally {
+				await vitest.close()
+			}
+			const primaryText = readFileSync(primary, 'utf8')
+			const secondaryText = readFileSync(secondary, 'utf8')
+			expect(secondaryText).toBe(primaryText)
+			expect(extractProgressEvents(primaryText).at(-1)?.event).toBe('end')
+		} finally {
+			process.exitCode = exit
+			scratch.destroy()
+		}
+	})
+
+	it('writes a single NDJSON event stream when primary and ORKESTREL_PROGRESS_FILE target one file', async () => {
+		const scratch = createScratch({
+			prefix: 'progress-dedup-',
+			files: { 'one.test.js': "it('passes', () => {})\n" },
+		})
+		const exit = process.exitCode
+		const destination = join(scratch.path, 'progress.jsonl')
+		try {
+			const vitest = await createVitest('test', {
+				root: scratch.path,
+				config: false,
+				watch: false,
+				globals: true,
+				include: ['*.test.js'],
+				outputFile: { progress: 'progress.jsonl' },
+				reporters: [
+					new ProgressReporter({
+						mode: 'silent',
+						environment: { ORKESTREL_PROGRESS_FILE: './sub/../progress.jsonl' },
+					}),
+				],
+			})
+			try {
+				await vitest.start()
+			} finally {
+				await vitest.close()
+			}
+			const events = extractProgressEvents(readFileSync(destination, 'utf8'))
+			expect(events.filter((entry) => entry.event === 'init')).toHaveLength(1)
+			expect(events.filter((entry) => entry.event === 'end')).toHaveLength(1)
+		} finally {
+			process.exitCode = exit
+			scratch.destroy()
+		}
+	})
+
+	it('propagates filesystem errors without swallowing failures during init or emit', async () => {
+		const scratch = createScratch({
+			prefix: 'progress-error-',
+			files: {
+				'one.test.js': "it('passes', () => {})\n",
+				'file-parent': 'occupied\n',
+			},
+		})
+		const exit = process.exitCode
+		mkdirSync(join(scratch.path, 'blocker-dir'))
+		try {
+			const primaryFile = join(scratch.path, 'primary.jsonl')
+			const emitFailure = await createVitest('test', {
+				root: scratch.path,
+				config: false,
+				watch: false,
+				globals: true,
+				include: ['*.test.js'],
+				reporters: [
+					new ProgressReporter({
+						file: primaryFile,
+						mode: 'silent',
+						environment: { ORKESTREL_PROGRESS_FILE: join(scratch.path, 'blocker-dir') },
+					}),
+				],
+			})
+			try {
+				await expect(emitFailure.start()).rejects.toThrow(/EPERM|EISDIR/u)
+			} finally {
+				await emitFailure.close()
+			}
+			expect(
+				extractProgressEvents(readFileSync(primaryFile, 'utf8')).map((entry) => entry.event),
+			).toEqual(['init'])
+
+			const mkdirFailure = await createVitest('test', {
+				root: scratch.path,
+				config: false,
+				watch: false,
+				globals: true,
+				include: ['*.test.js'],
+				reporters: [
+					new ProgressReporter({
+						file: join(scratch.path, 'file-parent', 'progress.jsonl'),
+						mode: 'silent',
+						environment: {},
+					}),
+				],
+			})
+			try {
+				await expect(mkdirFailure.start()).rejects.toThrow(/EEXIST|ENOTDIR/u)
+			} finally {
+				await mkdirFailure.close()
+			}
+		} finally {
+			process.exitCode = exit
+			scratch.destroy()
+		}
+	})
 })

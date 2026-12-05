@@ -1,6 +1,6 @@
 import type { VitestPluginContext } from 'vitest/node'
 import type { ProgressPluginInterface, ProgressReporterOptions } from './types.js'
-import { installProgressConsole, matchesProgressReporter } from './helpers.js'
+import { installProgressConsole, matchesProgressReporter, resolveProgressPaths } from './helpers.js'
 import { ProgressReporter } from './reporters/ProgressReporter.js'
 
 /**
@@ -17,8 +17,9 @@ import { ProgressReporter } from './reporters/ProgressReporter.js'
  * When `'default'` is present in `vitest.config.reporters`, it is replaced in place with
  * `new ProgressReporter(options)`. When explicit `--reporter` flags replaced `'default'`, those
  * explicit reporters remain intact, and when `options.file`, `outputFile.progress`, or
- * `ORKESTREL_PROGRESS_FILE` names a progress file, `ProgressReporter` is appended with `mode`
- * defaulting to `'auto'` for a JSON file-output run or `'silent'` alongside another terminal reporter.
+ * `ORKESTREL_PROGRESS_FILE` names at least one non-empty progress destination, `ProgressReporter` is
+ * appended with `mode` defaulting to `'auto'` for a JSON file-output run or `'silent'` alongside
+ * another terminal reporter.
  *
  * @example
  * ```ts
@@ -46,12 +47,7 @@ export function createProgressPlugin(options?: ProgressReporterOptions): Progres
 				return
 			}
 			const output = vitest.config.outputFile
-			const environment = options?.environment ?? process.env
-			const progressFile =
-				options?.file ??
-				(typeof output === 'object' ? output.progress : undefined) ??
-				environment.ORKESTREL_PROGRESS_FILE
-			if (progressFile === undefined || progressFile === '') return
+			if (resolveProgressPaths(vitest.config.root, output, options).length === 0) return
 			const hasJson = vitest.config.reporters.some(
 				(entry) => Array.isArray(entry) && entry[0] === 'json',
 			)

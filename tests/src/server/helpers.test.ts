@@ -30,6 +30,7 @@ import { Worker } from 'node:worker_threads'
 import {
 	chmodSync,
 	existsSync,
+	linkSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
@@ -110,6 +111,7 @@ import {
 	resolveProgressLimit,
 	wrapProgressConsole,
 	resolveProgressMode,
+	resolveProgressPaths,
 	supportsCase,
 	supportsMode,
 	terminateChild,
@@ -3311,6 +3313,151 @@ describe('terminateChild', () => {
 		await terminateChild(live)
 		expect(live.exitCode !== null || live.signalCode !== null).toBe(true)
 	})
+})
+
+describe('resolveProgressPaths', () => {
+	it('returns an empty tuple when options, outputFile, and environment omit progress destinations', () => {
+		const root = resolve('root-fixture')
+		expect(resolveProgressPaths(root, undefined, { environment: {} })).toEqual([])
+		expect(resolveProgressPaths(root, 'report.txt', { environment: {} })).toEqual([])
+		expect(
+			resolveProgressPaths(
+				root,
+				{ json: 'report.json', progress: '' },
+				{ file: '', environment: { ORKESTREL_PROGRESS_FILE: '' } },
+			),
+		).toEqual([])
+	})
+
+	it('prefers options.file ahead of outputFile.progress and ignores empty primary strings', () => {
+		const root = resolve('root-fixture')
+		expect(
+			resolveProgressPaths(
+				root,
+				{ progress: 'vitest.jsonl' },
+				{ file: 'explicit.jsonl', environment: {} },
+			),
+		).toEqual([resolve(root, 'explicit.jsonl')])
+		expect(
+			resolveProgressPaths(root, { progress: 'vitest.jsonl' }, { file: '', environment: {} }),
+		).toEqual([resolve(root, 'vitest.jsonl')])
+	})
+
+	it('appends ORKESTREL_PROGRESS_FILE after a distinct primary destination in order', () => {
+		const root = resolve('root-fixture')
+		expect(
+			resolveProgressPaths(
+				root,
+				{ progress: 'ignored.jsonl' },
+				{ file: 'primary.jsonl', environment: { ORKESTREL_PROGRESS_FILE: 'tee.jsonl' } },
+			),
+		).toEqual([resolve(root, 'primary.jsonl'), resolve(root, 'tee.jsonl')])
+		expect(
+			resolveProgressPaths(
+				root,
+				{ progress: 'vitest.jsonl' },
+				{ file: '', environment: { ORKESTREL_PROGRESS_FILE: 'tee.jsonl' } },
+			),
+		).toEqual([resolve(root, 'vitest.jsonl'), resolve(root, 'tee.jsonl')])
+		expect(
+			resolveProgressPaths(root, undefined, {
+				environment: { ORKESTREL_PROGRESS_FILE: 'tee.jsonl' },
+			}),
+		).toEqual([resolve(root, 'tee.jsonl')])
+	})
+
+	it('reads exact own-key ORKESTREL_PROGRESS_FILE ahead of lowercase keys and stops on empty own key', () => {
+		const root = resolve('root-fixture')
+		expect(
+			resolveProgressPaths(root, undefined, {
+				environment: {
+					orkestrel_progress_file: 'lower.jsonl',
+					ORKESTREL_PROGRESS_FILE: 'upper.jsonl',
+				},
+			}),
+		).toEqual([resolve(root, 'upper.jsonl')])
+		expect(
+			resolveProgressPaths(root, undefined, {
+				environment: {
+					orkestrel_progress_file: 'lower.jsonl',
+					ORKESTREL_PROGRESS_FILE: '',
+				},
+			}),
+		).toEqual([])
+		expect(
+			resolveProgressPaths(root, undefined, {
+				environment: {
+					orkestrel_progress_file: 'lower.jsonl',
+					ORKESTREL_PROGRESS_FILE: undefined,
+				},
+			}),
+		).toEqual([])
+		expect(
+			resolveProgressPaths(root, undefined, {
+				environment: { orkestrel_progress_file: 'lower.jsonl' },
+			}),
+		).toEqual([resolve(root, 'lower.jsonl')])
+		expect(
+			resolveProgressPaths(root, undefined, {
+				environment: {
+					orkestrel_progress_file: '',
+					OrKeStReL_pRoGrEsS_fIlE: 'later.jsonl',
+				},
+			}),
+		).toEqual([])
+	})
+
+	it('deduplicates identical paths, parent traversals, missing paths, and hard links in order', () => {
+		const scratch = createScratch({ prefix: 'progress-paths-' })
+		try {
+			mkdirSync(join(scratch.path, 'sub'))
+			expect(
+				resolveProgressPaths(
+					scratch.path,
+					{ progress: 'sub/missing.jsonl' },
+					{ environment: { ORKESTREL_PROGRESS_FILE: './sub/../sub/missing.jsonl' } },
+				),
+			).toEqual([resolve(scratch.path, 'sub', 'missing.jsonl')])
+			expect(
+				resolveProgressPaths(
+					scratch.path,
+					{ progress: 'sub/a.jsonl' },
+					{ environment: { ORKESTREL_PROGRESS_FILE: 'sub/b.jsonl' } },
+				),
+			).toEqual([resolve(scratch.path, 'sub', 'a.jsonl'), resolve(scratch.path, 'sub', 'b.jsonl')])
+			scratch.write('primary.jsonl', '')
+			linkSync(join(scratch.path, 'primary.jsonl'), join(scratch.path, 'alias.jsonl'))
+			expect(
+				resolveProgressPaths(
+					scratch.path,
+					{ progress: 'alias.jsonl' },
+					{ file: 'primary.jsonl', environment: { ORKESTREL_PROGRESS_FILE: 'alias.jsonl' } },
+				),
+			).toEqual([resolve(scratch.path, 'primary.jsonl')])
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it.runIf(process.platform === 'win32')(
+		'deduplicates Windows extended prefixes and case variants even on a missing drive',
+		() => {
+			expect(
+				resolveProgressPaths(
+					'C:\\dir',
+					{ progress: '\\\\?\\C:\\DIR\\progress.jsonl' },
+					{ environment: { ORKESTREL_PROGRESS_FILE: 'c:\\dir\\Progress.jsonl' } },
+				),
+			).toEqual(['\\\\?\\C:\\DIR\\progress.jsonl'])
+			expect(
+				resolveProgressPaths(
+					'Q:\\missing-root',
+					{ progress: 'Q:\\Missing-Root\\Sub\\a.jsonl' },
+					{ environment: { ORKESTREL_PROGRESS_FILE: 'q:\\missing-root\\sub\\A.JSONL' } },
+				),
+			).toEqual(['Q:\\Missing-Root\\Sub\\a.jsonl'])
+		},
+	)
 })
 
 describe('resolveProgressMode', () => {

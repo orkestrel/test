@@ -248,7 +248,7 @@ export interface ProgressNarratorOptions {
 
 /** Configures a {@link ProgressReporter} instance. */
 export interface ProgressReporterOptions extends ProgressNarratorOptions {
-	/** Names an optional NDJSON output file path, overriding Vitest `outputFile.progress`. */
+	/** Names an optional NDJSON output path that overrides Vitest `outputFile.progress` and tees alongside `ORKESTREL_PROGRESS_FILE` when distinct. An empty string counts as absent. */
 	readonly file?: string
 	/** If `true`, records ordinary console output as `console` events in the NDJSON stream; if `false`, buffers it only for failure diagnostics. Default: `false`. */
 	readonly console?: boolean

@@ -1129,6 +1129,7 @@ export function renderPluginConfig(options: PluginFixtureOptions): string {
  * Runs the installed Vitest through `process.execPath` in a scratch directory over a fixture
  * configuration and the one passing case, and reads the progress file and JSON report it wrote.
  *
+ * @param environment - Optional environment variables applied after clearing inherited Vitest and progress-file keys.
  * @remarks The outer run's `VITEST` variables and its `ORKESTREL_PROGRESS_FILE` variable, in any
  * letter case, stay behind, so the spawned run starts as a consumer's would.
  */
@@ -1136,14 +1137,18 @@ export function runVitestFixture(
 	scratch: ScratchInterface,
 	config: string,
 	flags: readonly string[],
+	environment?: Readonly<Record<string, string | undefined>>,
 ): VitestFixtureRun {
 	scratch.write('vitest.config.mjs', config)
 	scratch.write('one.test.js', PASSING_CASE_SOURCE)
-	const env = Object.fromEntries(
-		Object.entries(process.env).filter(
-			([name]) => !name.startsWith('VITEST') && name.toLowerCase() !== 'orkestrel_progress_file',
-		),
+	const inherited = Object.entries(process.env).filter(
+		([name]) => !name.startsWith('VITEST') && name.toLowerCase() !== 'orkestrel_progress_file',
 	)
+	const overrides =
+		environment === undefined
+			? []
+			: Object.entries(environment).filter(([, value]) => value !== undefined)
+	const env = Object.fromEntries([...inherited, ...overrides])
 	const result = spawnSync(
 		process.execPath,
 		[VITEST_ENTRY, 'run', '--config', 'vitest.config.mjs', ...flags],

@@ -20,6 +20,7 @@ import type {
 	ProgressHeartbeatEvent,
 	ProgressProject,
 	ProgressPulseOptions,
+	ProgressReporterOptions,
 	ProgressRun,
 	ProgressSpan,
 	ProgressSpanEvent,
@@ -53,7 +54,7 @@ import {
 import { readFile } from 'node:fs/promises'
 import { request as requestHTTP } from 'node:http'
 import { cpus, freemem, tmpdir, totalmem } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { createStyler, strip, stripControls } from '@orkestrel/console'
@@ -1785,6 +1786,119 @@ export function resolveProgressMode(
 	return stream.isTTY === true && environment.CI === undefined && environment.TERM !== 'dumb'
 		? 'tty'
 		: 'line'
+}
+
+/**
+ * Resolves the deduplicated NDJSON progress output paths in primary-first order from reporter
+ * options, Vitest `outputFile`, and `ORKESTREL_PROGRESS_FILE`.
+ *
+ * @param root - The workspace or Vitest root directory used to resolve relative paths.
+ * @param output - The Vitest `outputFile` string or record, read for its `progress` entry when it is a plain record.
+ * @param options - Optional reporter configuration providing `file` and `environment`.
+ * @returns The resolved absolute output paths in primary-first order, deduplicated when two sources
+ * name the same destination.
+ * @remarks The primary destination is the first non-empty string among `options.file` and
+ * `output.progress`. When `options.environment` (default: `process.env`) has an own
+ * `ORKESTREL_PROGRESS_FILE` property, that value is used without falling back to differently cased
+ * keys; otherwise the first entry matching `orkestrel_progress_file` case-insensitively is read.
+ * Empty strings count as absent. Two resolved paths deduplicate when their strings match, when
+ * both exist on disk with identical `statSync` `(dev, ino)` pairs, or when canonicalizing each
+ * path's nearest existing ancestor directory with `realpathSync.native` and re-appending any
+ * non-existent tail segments yields identical paths. On `process.platform === 'win32'`, leading
+ * `\\?\` drive prefixes are stripped before ancestor canonicalization while preserving the
+ * caller-resolved paths in the returned array, tail segments are compared case-insensitively when
+ * both canonicalized ancestors match, and normalized paths are compared case-insensitively when
+ * neither path has an existing ancestor on disk because Windows filenames and drive letters are
+ * platform-defined as case-insensitive.
+ *
+ * @example
+ * ```ts
+ * import { resolveProgressPaths } from '@orkestrel/test/server'
+ *
+ * resolveProgressPaths(
+ * 	'/work',
+ * 	{ progress: 'tmp/a.jsonl' },
+ * 	{ environment: { ORKESTREL_PROGRESS_FILE: 'tmp/b.jsonl' } },
+ * ) // ['/work/tmp/a.jsonl', '/work/tmp/b.jsonl']
+ * ```
+ */
+export function resolveProgressPaths(
+	root: string,
+	output: string | Readonly<Record<string, string | undefined>> | undefined,
+	options?: ProgressReporterOptions,
+): readonly string[] {
+	const outputProgress = isRecord(output) ? output.progress : undefined
+	const primaryCandidate =
+		isString(options?.file) && options.file !== ''
+			? options.file
+			: isString(outputProgress) && outputProgress !== ''
+				? outputProgress
+				: undefined
+	const environment = options?.environment ?? process.env
+	const rawEnvironment = Object.hasOwn(environment, 'ORKESTREL_PROGRESS_FILE')
+		? environment.ORKESTREL_PROGRESS_FILE
+		: Object.entries(environment).find(
+				([key]) => key.toLowerCase() === 'orkestrel_progress_file',
+			)?.[1]
+	const environmentCandidate =
+		isString(rawEnvironment) && rawEnvironment !== '' ? rawEnvironment : undefined
+	const primaryPath = primaryCandidate === undefined ? undefined : resolve(root, primaryCandidate)
+	const environmentPath =
+		environmentCandidate === undefined ? undefined : resolve(root, environmentCandidate)
+	if (primaryPath === undefined) return environmentPath === undefined ? [] : [environmentPath]
+	if (environmentPath === undefined || primaryPath === environmentPath) return [primaryPath]
+
+	const primaryStat = attempt(() => statSync(primaryPath, { bigint: true }))
+	const environmentStat = attempt(() => statSync(environmentPath, { bigint: true }))
+	if (primaryStat.success && environmentStat.success) {
+		return primaryStat.value.dev === environmentStat.value.dev &&
+			primaryStat.value.ino === environmentStat.value.ino
+			? [primaryPath]
+			: [primaryPath, environmentPath]
+	}
+
+	const [primaryCanonical, environmentCanonical] = [primaryPath, environmentPath].map((target) => {
+		const normalized =
+			process.platform === 'win32' ? target.replace(/^\\\\\?\\([A-Za-z]:\\)/u, '$1') : target
+		const parsed = parse(normalized)
+		const tailText = normalized.slice(parsed.root.length)
+		const segments = tailText === '' ? [] : tailText.split(sep).filter((segment) => segment !== '')
+		for (const offset of Array.from({ length: segments.length + 1 }).keys()) {
+			const depth = segments.length - offset
+			const directory = depth === 0 ? parsed.root : join(parsed.root, ...segments.slice(0, depth))
+			const status = attempt(() => statSync(directory))
+			if (!status.success || !status.value.isDirectory()) continue
+			const real = attempt(() => realpathSync.native(directory))
+			if (!real.success) continue
+			const tail = segments.slice(depth)
+			return {
+				ancestor: real.value,
+				tail,
+				path: join(real.value, ...tail),
+			}
+		}
+		return { ancestor: undefined, tail: segments, path: normalized }
+	})
+	if (primaryCanonical === undefined || environmentCanonical === undefined) {
+		return [primaryPath, environmentPath]
+	}
+	if (primaryCanonical.path === environmentCanonical.path) return [primaryPath]
+	if (process.platform === 'win32') {
+		const sameAncestor =
+			primaryCanonical.ancestor !== undefined &&
+			primaryCanonical.ancestor === environmentCanonical.ancestor &&
+			primaryCanonical.tail.length === environmentCanonical.tail.length &&
+			primaryCanonical.tail.every(
+				(segment, index) =>
+					segment.toLowerCase() === environmentCanonical.tail[index]?.toLowerCase(),
+			)
+		const sameMissingRoot =
+			primaryCanonical.ancestor === undefined &&
+			environmentCanonical.ancestor === undefined &&
+			primaryCanonical.path.toLowerCase() === environmentCanonical.path.toLowerCase()
+		if (sameAncestor || sameMissingRoot) return [primaryPath]
+	}
+	return [primaryPath, environmentPath]
 }
 
 /**

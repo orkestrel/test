@@ -19,7 +19,7 @@ import type {
 	ProgressStamp,
 } from '../types.js'
 import { appendFileSync, mkdirSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { dirname } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { attempt, isNumber, isRecord, isString } from '@orkestrel/contract'
 import { PROGRESS_BRAND, PROGRESS_TRACE_PREFIX, PROGRESS_VERSION } from '../constants.js'
@@ -30,12 +30,14 @@ import {
 	matchesProgressReporter,
 	normalizeProgressPath,
 	redactProgressText,
+	resolveProgressPaths,
 } from '../helpers.js'
 import { ProgressNarrator } from './ProgressNarrator.js'
 
 /**
  * Narrates live Vitest run progress to an interactive terminal or plain line stream and optionally
- * appends structured NDJSON run events to `--outputFile.progress` or `options.file`.
+ * appends structured NDJSON run events to `options.file` or `--outputFile.progress`, teeing
+ * alongside `ORKESTREL_PROGRESS_FILE` when distinct.
  *
  * @remarks Only the first instance in `vitest.config.reporters` activates; a later instance in the
  * same Vitest writes nothing, so a run is never counted or narrated twice. Each instance carries the
@@ -69,7 +71,7 @@ export class ProgressReporter implements Reporter {
 		| {
 				readonly phase: 'active'
 				readonly vitest: Vitest
-				readonly path: string | undefined
+				readonly paths: readonly string[]
 		  } = { phase: 'idle' }
 	#overhead = 0
 
@@ -89,15 +91,13 @@ export class ProgressReporter implements Reporter {
 				this.#state = { phase: 'suppressed' }
 				return
 			}
-			const output = vitest.config.outputFile
 			const environment = this.#options?.environment ?? process.env
-			const named =
-				this.#options?.file ??
-				(typeof output === 'object' ? output.progress : undefined) ??
-				environment.ORKESTREL_PROGRESS_FILE
-			const path =
-				named === undefined || named === '' ? undefined : resolve(vitest.config.root, named)
-			if (path !== undefined) mkdirSync(dirname(path), { recursive: true })
+			const paths = resolveProgressPaths(
+				vitest.config.root,
+				vitest.config.outputFile,
+				this.#options,
+			)
+			for (const destination of paths) mkdirSync(dirname(destination), { recursive: true })
 			installProgressConsole(vitest.config)
 			this.#narrator?.destroy()
 			this.#narrator = new ProgressNarrator({
@@ -107,7 +107,7 @@ export class ProgressReporter implements Reporter {
 				...(this.#options?.heartbeat === undefined ? {} : { heartbeat: this.#options.heartbeat }),
 				...(this.#options?.slow === undefined ? {} : { slow: this.#options.slow }),
 			})
-			this.#state = { phase: 'active', vitest, path }
+			this.#state = { phase: 'active', vitest, paths }
 			this.#emit({
 				event: 'init',
 				version: PROGRESS_VERSION,
@@ -403,8 +403,8 @@ export class ProgressReporter implements Reporter {
 		if (this.#state.phase !== 'active') return
 		this.#narrator?.narrate(event)
 		if (event.event === 'console' && this.#options?.console !== true) return
-		if (this.#state.path !== undefined) {
-			appendFileSync(this.#state.path, `${JSON.stringify(event)}\n`)
-		}
+		if (this.#state.paths.length === 0) return
+		const line = `${JSON.stringify(event)}\n`
+		for (const destination of this.#state.paths) appendFileSync(destination, line)
 	}
 }
