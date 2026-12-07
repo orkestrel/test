@@ -459,7 +459,7 @@ export function benchBrowser(override?: UserConfig): UserConfig {
 export default defineConfig({
 	resolve,
 	test: {
-		// Vitest 5.0.5 hands cached code to the module runner as bytes, which breaks stack mapping.
+		// Keep off: Vitest fsModuleCache misses --no-save installs; saves under 7% (2026-12-05).
 		fsModuleCache: false,
 		onConsoleLog(log) {
 			if (
