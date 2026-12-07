@@ -308,11 +308,13 @@ export function isOutsideViewport(rectangle: DOMRectReadOnly): boolean {
  * An open modal dialog takes the page behind it away, and the element's own facts cannot report
  * that: the covered control stays connected, laid out, focusable, and outside every `[inert]`
  * subtree while a pointer, a Tab, and a reader honouring `aria-modal` all stop at the dialog. So
- * this asks the document for its `[aria-modal="true"]` elements, puts each through
- * {@link isRendered}, and refuses the subject wherever a shown one does not contain it. A closed
- * dialog is hidden and excludes nothing, which is why the visibility reading is the announced one
- * rather than a bare `checkVisibility` call: a drawer parked at `visibility: hidden` is still laid
- * out. Nesting needs no separate rule, because an element inside the innermost dialog sits inside
+ * this asks the document for its `[aria-modal="true"]` elements, requires each to be both
+ * {@link isRendered} and visible with non-zero opacity
+ * (`checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })`), and refuses the subject
+ * wherever such a dialog does not contain it. A closed or faded-out dialog excludes nothing — a
+ * drawer parked at `visibility: hidden` is still laid out while `isRendered` rejects it, and a
+ * fading dialog at `opacity: 0` stays announced while `checkVisibility` with `checkOpacity` rejects
+ * it. Nesting needs no separate rule, because an element inside the innermost dialog sits inside
  * every dialog around it.
  *
  * Containment follows the flat tree, so a subject inside a shadow tree is judged by its host chain
@@ -346,7 +348,11 @@ export function isReachable(element: Element): boolean {
 		!element.matches(':disabled, [aria-disabled="true"]') &&
 		element.closest('[inert]') === null &&
 		[...element.ownerDocument.querySelectorAll('[aria-modal="true"]')].every(
-			(dialog) => !isRendered(dialog) || chain.some((node) => dialog.contains(node)),
+			(dialog) =>
+				!(
+					isRendered(dialog) &&
+					dialog.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+				) || chain.some((node) => dialog.contains(node)),
 		)
 	)
 }
@@ -375,7 +381,7 @@ export function collectShadowHosts(
  * Determines whether the accessibility tree presents one element at all.
  *
  * @param element - The element to judge.
- * @returns True if the element is presented to assistive technology and to sight; false otherwise.
+ * @returns True if the element is presented to assistive technology; false otherwise.
  *
  * @remarks
  * A control clipped to a zero-size rectangle is still announced, which is the whole point of that

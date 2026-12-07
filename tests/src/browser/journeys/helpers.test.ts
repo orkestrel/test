@@ -1029,6 +1029,19 @@ describe('journey helpers', () => {
 			expect(resolveAccessible('Get started')).toBe(masthead)
 		})
 
+		it('ignores a fading modal at zero opacity and blocks once its opacity rises', () => {
+			const container = buildFixture(
+				'<header><a id="masthead" href="#start">Get started</a></header>' +
+					'<div role="dialog" aria-modal="true" aria-label="Fading" style="opacity: 0">' +
+					'<a href="#start">Fading</a></div>',
+			)
+			const masthead = requireValue(container.querySelector('#masthead'))
+			const dialog = requireValue(container.querySelector('[role="dialog"]'))
+			expect(isReachable(masthead)).toBe(true)
+			dialog.setAttribute('style', 'opacity: 0.5')
+			expect(isReachable(masthead)).toBe(false)
+		})
+
 		// Containment is the flat tree's, so the innermost open modal rules and a host inside it carries
 		// its own shadow content along.
 		it('follows containment through a nested modal and across a shadow boundary', () => {
@@ -1106,6 +1119,13 @@ describe('journey helpers', () => {
 			expect(() => resolveRendered('Skip to content')).toThrow(
 				'Interactive target "Skip to content" is not visible and focus-reachable',
 			)
+		})
+
+		it('keeps an element at zero opacity rendered while isReachable refuses it', () => {
+			const container = buildFixture('<button type="button" style="opacity: 0">Ghost</button>')
+			const ghost = requireValue(container.querySelector('button'))
+			expect(isRendered(ghost)).toBe(true)
+			expect(isReachable(ghost)).toBe(false)
 		})
 
 		// The same boundary `isReachable` meets: the element's own facts are read inside a shadow tree
