@@ -129,6 +129,17 @@ export interface ScratchOptions {
 	readonly files?: Readonly<Record<string, string>>
 }
 
+/** Configures a loopback projection over a server a test already bound. */
+export interface LoopbackOptions {
+	/**
+	 * Holds the TCP port the server is bound to, as an integer from `1` through `65535`. Construction
+	 * is required to supply it, resolves it with `resolveOptionFields` and `requiredOption`, and throws
+	 * a `ContractError` when `options` is missing or invalid, or when `port` is missing, not an
+	 * integer, or outside that range.
+	 */
+	readonly port: number
+}
+
 /** Holds a server a test owns, listening on an ephemeral loopback port until the test releases it. */
 export interface LoopbackInterface {
 	/**

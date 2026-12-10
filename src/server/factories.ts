@@ -211,7 +211,7 @@ export async function createLoopback(server: Server): Promise<LoopbackInterface>
 	}
 
 	const port = address.port
-	const loopback = new Loopback(server, port)
+	const loopback = new Loopback(server, { port })
 	return {
 		url: loopback.url,
 		port: loopback.port,

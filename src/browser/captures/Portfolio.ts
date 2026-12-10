@@ -5,11 +5,39 @@ import type {
 	ScopeHandler,
 	ViewportOptions,
 } from './types.js'
+import {
+	defaultOption,
+	isArray,
+	isBoolean,
+	isFunction,
+	isNumber,
+	isRecord,
+	isString,
+	optionalOption,
+	requiredOption,
+	resolveOptions,
+} from '@orkestrel/contract'
 import { requireValue } from '@src/core'
 import { emitJournalTrace } from '../journeys/helpers.js'
 import { captureFrame, captureViewport, describeUnrolledView, expandCaptures } from './helpers.js'
 
-/** Owns the registry, the placements in flight, and the written paths behind a portfolio projection. */
+/**
+ * Owns the registry, the placements in flight, and the written paths behind a portfolio projection.
+ *
+ * @example
+ * ```ts
+ * import { Portfolio } from '@orkestrel/test/browser'
+ *
+ * const portfolio = new Portfolio({
+ * 	states: ['start-empty'],
+ * 	variants: [{ name: 'dark-390', width: 390, height: 844 }],
+ * 	variant: 'dark-390',
+ * 	directory: '../../tmp/capture/states',
+ * })
+ * await portfolio.place('start-empty')
+ * portfolio.observed // ['start-empty']
+ * ```
+ */
 export class Portfolio implements PortfolioInterface {
 	readonly #variant: string
 	readonly #selected: CaptureVariant
@@ -25,23 +53,59 @@ export class Portfolio implements PortfolioInterface {
 	readonly #pending = new Set<string>()
 
 	constructor(options: PortfolioOptions) {
-		const selected = options.variants.find((candidate) => candidate.name === options.variant)
-		if (selected === undefined) {
-			throw new Error(`Capture variant "${options.variant}" is not registered`)
-		}
-		const states = [...options.states]
-		if (options.state !== undefined && !states.includes(options.state)) {
-			throw new Error(`Capture state "${options.state}" is not registered`)
-		}
-		this.#variant = options.variant
+		const resolved = resolveOptions(
+			options,
+			{
+				states: requiredOption(
+					(value): value is readonly string[] => isArray(value) && value.every(isString),
+					{ limit: 'an array of strings' },
+				),
+				state: optionalOption(isString),
+				variants: requiredOption(
+					(value): value is readonly CaptureVariant[] =>
+						isArray(value) &&
+						value.every(
+							(entry) =>
+								isRecord(entry) &&
+								isString(entry.name) &&
+								isNumber(entry.width) &&
+								isNumber(entry.height) &&
+								(entry.apply === undefined || isFunction(entry.apply)),
+						),
+					{ limit: 'an array of capture variants' },
+				),
+				variant: requiredOption(isString),
+				directory: requiredOption(isString),
+				scope: optionalOption((value): value is ScopeHandler => isFunction(value), {
+					limit: 'a function',
+				}),
+				enabled: defaultOption(isBoolean, false),
+				unrolled: defaultOption(isBoolean, false),
+			},
+			{
+				check: (candidate) => {
+					if (!candidate.variants.some((entry) => entry.name === candidate.variant)) {
+						throw new Error(`Capture variant "${candidate.variant}" is not registered`)
+					}
+					if (candidate.state !== undefined && !candidate.states.includes(candidate.state)) {
+						throw new Error(`Capture state "${candidate.state}" is not registered`)
+					}
+				},
+			},
+		)
+		const selected = requireValue(
+			resolved.variants.find((candidate) => candidate.name === resolved.variant),
+		)
+		const states = [...resolved.states]
+		this.#variant = resolved.variant
 		this.#selected = selected
 		this.#states = states
-		this.#projection = options.state
-		this.#directory = options.directory
-		this.#scope = options.scope
-		this.#enabled = options.enabled ?? false
-		this.#unrolled = options.unrolled ?? false
-		this.#files = expandCaptures(states, options.variants, options.scope)
+		this.#projection = resolved.state
+		this.#directory = resolved.directory
+		this.#scope = resolved.scope
+		this.#enabled = resolved.enabled
+		this.#unrolled = resolved.unrolled
+		this.#files = expandCaptures(states, resolved.variants, resolved.scope)
 	}
 
 	get variant(): string {

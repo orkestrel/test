@@ -222,14 +222,7 @@ export const FORMATS: ReadonlyArray<readonly [extension: string, format: Format]
  * forgotten — and the assertion in `tests/guides.test.ts` that reads this table fails when a name
  * here stops being stranded, so the list cannot rot.
  */
-export const INTERNAL: readonly string[] = Object.freeze([
-	'class Production',
-	'class Teardown',
-	'class Loopback',
-	'class Journal',
-	'class WebStorage',
-	'class Portfolio',
-])
+export const INTERNAL: readonly string[] = Object.freeze([])
 
 /** Counts callback invocations within one test fixture. */
 export class TestCounter {

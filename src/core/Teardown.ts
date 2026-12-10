@@ -1,6 +1,19 @@
 import type { TeardownHandler, TeardownInterface } from './types.js'
 
-/** Owns the handlers behind a teardown projection. */
+/**
+ * Owns the handlers behind a teardown projection.
+ *
+ * @example
+ * ```ts
+ * import { Teardown } from '@orkestrel/test'
+ *
+ * const teardown = new Teardown()
+ * teardown.add(() => {})
+ * teardown.count // 1
+ * await teardown.destroy()
+ * teardown.count // 0
+ * ```
+ */
 export class Teardown implements TeardownInterface {
 	#handlers: TeardownHandler[] = []
 

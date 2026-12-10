@@ -1,18 +1,62 @@
 import type { StorageOptions, WebStorageInterface } from './types.js'
+import {
+	defaultOption,
+	isBoolean,
+	isRecord,
+	isSafeInteger,
+	isString,
+	optionalOption,
+	optionFaultToError,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { buildDenial } from './helpers.js'
 
-/** Owns permissions, values, and quota behind a Web Storage projection. */
+/**
+ * Owns permissions, values, and quota behind a Web Storage projection.
+ *
+ * @example
+ * ```ts
+ * import { WebStorage } from '@orkestrel/test/browser'
+ *
+ * const storage = new WebStorage({ values: { theme: 'dark' }, quota: 1 })
+ * storage.getItem('theme') // 'dark'
+ * storage.setItem('theme', 'light')
+ * storage.length // 1
+ * ```
+ */
 export class WebStorage implements WebStorageInterface {
 	readonly #values: Map<string, string>
 	#reads: boolean
 	#writes: boolean
 	#room: number | undefined
 
-	constructor(options: StorageOptions | undefined, quota: number | undefined) {
-		this.#values = new Map(Object.entries(options?.values ?? {}))
-		this.#reads = options?.reads ?? true
-		this.#writes = options?.writes ?? true
-		this.#room = quota
+	constructor(options?: StorageOptions) {
+		const resolved = resolveOptionFields(
+			options,
+			{
+				values: defaultOption(
+					(value): value is Readonly<Record<string, string>> =>
+						isRecord(value) && Object.values(value).every(isString),
+					{},
+					{ limit: 'a record of string values' },
+				),
+				reads: defaultOption(isBoolean, true),
+				writes: defaultOption(isBoolean, true),
+				quota: optionalOption((value): value is number => isSafeInteger(value) && value >= 0, {
+					limit: 'a non-negative safe integer',
+				}),
+			},
+			{
+				refuse: (fault) =>
+					fault.key === 'quota'
+						? new Error('Storage quota must be a non-negative integer')
+						: optionFaultToError(fault),
+			},
+		)
+		this.#values = new Map(Object.entries(resolved.values))
+		this.#reads = resolved.reads
+		this.#writes = resolved.writes
+		this.#room = resolved.quota
 	}
 
 	get length(): number {

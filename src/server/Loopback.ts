@@ -1,15 +1,35 @@
 import type { Server } from 'node:net'
-import type { LoopbackInterface } from './types.js'
-import { isFunction } from '@orkestrel/contract'
+import type { LoopbackInterface, LoopbackOptions } from './types.js'
+import { isFunction, isSafeInteger, requiredOption, resolveOptionFields } from '@orkestrel/contract'
 
-/** Owns the bound origin, assigned port, and shutdown promise behind a loopback projection. */
+/**
+ * Owns the bound origin, assigned port, and shutdown promise behind a loopback projection.
+ *
+ * @example
+ * ```ts
+ * import { createServer } from 'node:net'
+ * import { Loopback } from '@orkestrel/test/server'
+ *
+ * const loopback = new Loopback(createServer(), { port: 41234 })
+ * loopback.url // 'http://127.0.0.1:41234'
+ * await loopback.destroy()
+ * ```
+ */
 export class Loopback implements LoopbackInterface {
 	readonly #server: Server
 	readonly #port: number
 	readonly #url: string
 	#destruction: Promise<void> | undefined
 
-	constructor(server: Server, port: number) {
+	constructor(server: Server, options: LoopbackOptions) {
+		const { port } = resolveOptionFields(options, {
+			port: requiredOption(
+				(value): value is number => isSafeInteger(value) && value >= 1 && value <= 65535,
+				{
+					limit: 'an integer from 1 through 65535',
+				},
+			),
+		})
 		this.#server = server
 		this.#port = port
 		this.#url = `http://127.0.0.1:${port}`

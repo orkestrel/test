@@ -81,6 +81,15 @@ export class ProgressReporter implements Reporter {
 		Object.defineProperty(this, PROGRESS_BRAND, { value: this })
 	}
 
+	/**
+	 * Binds the reporter to one Vitest run, activating it only when no earlier progress reporter holds the run.
+	 *
+	 * @example
+	 * ```ts
+	 * const reporter = new ProgressReporter()
+	 * reporter.onInit(vitest)
+	 * ```
+	 */
 	onInit(vitest: Vitest): void {
 		this.#measure(() => {
 			// Every instance in one Vitest shares the run, so only the first writes and narrates.
@@ -118,12 +127,29 @@ export class ProgressReporter implements Reporter {
 		})
 	}
 
-	// Vitest clears its cancel listeners after `onTestRunStart`, so each run registers on its queued
-	// modules; the listener set holds one copy of the bound listener.
+	/**
+	 * Registers the run's cancel listener when a module is queued.
+	 *
+	 * @remarks Vitest clears its cancel listeners after `onTestRunStart`, so each run registers on its
+	 * queued modules; the listener set holds one copy of the bound listener.
+	 *
+	 * @example
+	 * ```ts
+	 * reporter.onTestModuleQueued()
+	 * ```
+	 */
 	onTestModuleQueued(): void {
 		if (this.#state.phase === 'active') this.#state.vitest.onCancel(this.#listener)
 	}
 
+	/**
+	 * Records the run's start with each specification's project and module.
+	 *
+	 * @example
+	 * ```ts
+	 * reporter.onTestRunStart(specifications)
+	 * ```
+	 */
 	onTestRunStart(specifications: readonly TestSpecification[]): void {
 		this.#measure(() => {
 			this.#emit({
@@ -137,6 +163,14 @@ export class ProgressReporter implements Reporter {
 		})
 	}
 
+	/**
+	 * Records the cases one collected module plans, with its collection errors.
+	 *
+	 * @example
+	 * ```ts
+	 * reporter.onTestModuleCollected(module)
+	 * ```
+	 */
 	onTestModuleCollected(module: TestModule): void {
 		this.#measure(() => {
 			// A name filter leaves its removed cases collected with mode `skip`, and Vitest still
@@ -161,6 +195,14 @@ export class ProgressReporter implements Reporter {
 		})
 	}
 
+	/**
+	 * Records that one planned case is ready to run.
+	 *
+	 * @example
+	 * ```ts
+	 * reporter.onTestCaseReady(test)
+	 * ```
+	 */
 	onTestCaseReady(test: TestCase): void {
 		this.#measure(() => {
 			if (!this.#planned.has(test)) return
@@ -178,6 +220,14 @@ export class ProgressReporter implements Reporter {
 		})
 	}
 
+	/**
+	 * Records one case annotation as a span.
+	 *
+	 * @example
+	 * ```ts
+	 * reporter.onTestCaseAnnotate(test, annotation)
+	 * ```
+	 */
 	onTestCaseAnnotate(test: TestCase, annotation: TestAnnotation): void {
 		this.#measure(() => {
 			if (this.#state.phase !== 'active') return
@@ -194,6 +244,14 @@ export class ProgressReporter implements Reporter {
 		})
 	}
 
+	/**
+	 * Opens a span for a `beforeAll` or `afterAll` hook.
+	 *
+	 * @example
+	 * ```ts
+	 * reporter.onHookStart(hook)
+	 * ```
+	 */
 	onHookStart(hook: ReportedHookContext): void {
 		this.#measure(() => {
 			if (this.#state.phase !== 'active') return
@@ -218,6 +276,14 @@ export class ProgressReporter implements Reporter {
 		})
 	}
 
+	/**
+	 * Closes the span of a `beforeAll` or `afterAll` hook with its duration.
+	 *
+	 * @example
+	 * ```ts
+	 * reporter.onHookEnd(hook)
+	 * ```
+	 */
 	onHookEnd(hook: ReportedHookContext): void {
 		this.#measure(() => {
 			if (this.#state.phase !== 'active') return
@@ -245,6 +311,14 @@ export class ProgressReporter implements Reporter {
 		})
 	}
 
+	/**
+	 * Records a test's console output, and the journey traces among it as spans.
+	 *
+	 * @example
+	 * ```ts
+	 * reporter.onUserConsoleLog(log)
+	 * ```
+	 */
 	onUserConsoleLog(log: UserConsoleLog): void {
 		this.#measure(() => {
 			if (this.#state.phase !== 'active') return
@@ -299,6 +373,14 @@ export class ProgressReporter implements Reporter {
 		})
 	}
 
+	/**
+	 * Records one planned case's final state, timing, retries, and errors.
+	 *
+	 * @example
+	 * ```ts
+	 * reporter.onTestCaseResult(test)
+	 * ```
+	 */
 	onTestCaseResult(test: TestCase): void {
 		this.#measure(() => {
 			// A case a bail cuts off reports its result twice; the first report takes it off the plan.
@@ -326,6 +408,14 @@ export class ProgressReporter implements Reporter {
 		})
 	}
 
+	/**
+	 * Records one module's final state, duration, and hook errors.
+	 *
+	 * @example
+	 * ```ts
+	 * reporter.onTestModuleEnd(module)
+	 * ```
+	 */
 	onTestModuleEnd(module: TestModule): void {
 		this.#measure(() => {
 			const prior = this.#collectedErrors.get(module) ?? 0
@@ -345,7 +435,16 @@ export class ProgressReporter implements Reporter {
 		})
 	}
 
-	// The first parameter only holds the position Vitest passes the modules in.
+	/**
+	 * Records the run's end with its reason and unhandled errors, and releases the narrator.
+	 *
+	 * @remarks The first parameter only holds the position Vitest passes the modules in.
+	 *
+	 * @example
+	 * ```ts
+	 * reporter.onTestRunEnd([], [], 'passed')
+	 * ```
+	 */
 	onTestRunEnd(
 		_modules: readonly TestModule[],
 		unhandled: readonly SerializedError[],

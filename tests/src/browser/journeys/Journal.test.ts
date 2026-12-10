@@ -1,4 +1,5 @@
 import type { JournalTrace } from '@src/browser'
+import { ContractError } from '@orkestrel/contract'
 import { waitForDelay } from '@src/core'
 import { Journal } from '../../../../src/browser/journeys/Journal.js'
 import { describe, expect, it } from 'vitest'
@@ -86,5 +87,12 @@ describe('Journal', () => {
 		journal.stop()
 		expect(traces).toEqual([])
 		expect(journal.steps).toHaveLength(1)
+	})
+
+	it('refuses an invalid sink or trace option with a ContractError', () => {
+		for (const options of [{ sink: 'console' }, { trace: 'yes' }, { trace: null }]) {
+			expect(() => Reflect.construct(Journal, [options])).toThrow(ContractError)
+		}
+		expect(new Journal({}).steps).toEqual([])
 	})
 })

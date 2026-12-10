@@ -1,7 +1,27 @@
 import type { JournalInterface, JournalOptions, JournalSink, JournalStep } from './types.js'
+import {
+	defaultOption,
+	isBoolean,
+	isFunction,
+	optionalOption,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { emitJournalTrace, recordConsole } from './helpers.js'
 
-/** Owns the state and console subscriptions behind a journal projection. */
+/**
+ * Owns the state and console subscriptions behind a journal projection.
+ *
+ * @example
+ * ```ts
+ * import { Journal } from '@orkestrel/test/browser'
+ *
+ * const journal = new Journal({ trace: false })
+ * journal.start()
+ * journal.record('click', 'Evaluate', 'alerts=0')
+ * journal.stop()
+ * journal.steps.length // 1
+ * ```
+ */
 export class Journal implements JournalInterface {
 	readonly #steps: JournalStep[] = []
 	readonly #output: string[] = []
@@ -19,8 +39,14 @@ export class Journal implements JournalInterface {
 		  } = { phase: 'idle' }
 
 	constructor(options?: JournalOptions) {
-		this.#sink = options?.sink
-		this.#trace = options?.trace !== false
+		const resolved = resolveOptionFields(options, {
+			sink: optionalOption((value): value is JournalSink => isFunction(value), {
+				limit: 'a function',
+			}),
+			trace: defaultOption(isBoolean, true),
+		})
+		this.#sink = resolved.sink
+		this.#trace = resolved.trace
 	}
 
 	get steps(): readonly JournalStep[] {

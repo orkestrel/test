@@ -254,6 +254,10 @@ await new GuideCommand({
 				expect(report.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
 			})
 
+			it('documents every declaration the source exports', () => {
+				expect(report.declarations.filter((finding) => finding.spec === entry.spec)).toEqual([])
+			})
+
 			// The equality gate compares each `Summary` cell and titled fence with its source.
 			// Converge through the native entry; never weaken this assertion. Select source
 			// authority with `--to guide`, or guide authority with `--to source`.
@@ -831,7 +835,6 @@ await new GuideCommand({
 			expect(
 				Object.keys(readInventory(workspace, ['src/core'], { extensions: ['.ts'] })),
 			).toStrictEqual([
-				'src/core/Production.ts',
 				'src/core/Teardown.ts',
 				'src/core/constants.ts',
 				'src/core/factories.ts',
@@ -852,7 +855,6 @@ await new GuideCommand({
 				),
 			).toStrictEqual([
 				'package.json',
-				'src/core/Production.ts',
 				'src/core/Teardown.ts',
 				'src/core/constants.ts',
 				'src/core/factories.ts',
@@ -875,7 +877,6 @@ await new GuideCommand({
 					}),
 				),
 			).toStrictEqual([
-				'src/core/Production.ts',
 				'src/core/Teardown.ts',
 				'src/core/constants.ts',
 				'src/core/factories.ts',
@@ -897,7 +898,6 @@ await new GuideCommand({
 					}),
 				),
 			).toStrictEqual([
-				'src/core/Production.ts',
 				'src/core/Teardown.ts',
 				'src/core/constants.ts',
 				'src/core/factories.ts',

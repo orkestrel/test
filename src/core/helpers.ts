@@ -24,7 +24,6 @@ import {
 	isSymbol,
 	settle,
 } from '@orkestrel/contract'
-import { Production } from './Production.js'
 
 /**
  * Checks the resolved bounds one bounded wait runs under.
@@ -329,13 +328,12 @@ export async function retryUntil<T>(
 				throw buildRetryExhausted(description, budget, elapsed, previous.last, previous.cause)
 			}
 		}
-		const production = new Production<T>()
-		try {
-			production.accept(await produce())
-		} catch (error) {
-			production.refuse(error)
-		}
-		const produced = production.result
+		// A synchronous throw is captured before any await, so it exhausts the attempt ahead of an abort
+		// queued as a microtask; only the produced value or promise is awaited.
+		const attempted = attempt(produce)
+		const produced: Readonly<PromiseSettledResult<T>> = attempted.success
+			? await captureProduction(() => attempted.value)
+			: { status: 'rejected', reason: attempted.error }
 		options?.signal?.throwIfAborted()
 
 		if (produced.status === 'fulfilled') {
