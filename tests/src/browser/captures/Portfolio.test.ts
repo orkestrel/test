@@ -2,6 +2,9 @@ import { ContractError } from '@orkestrel/contract'
 import { Portfolio } from '../../../../src/browser/captures/Portfolio.js'
 import { describe, expect, it } from 'vitest'
 
+const VARIANTS_REFUSAL =
+	'resolveOptions: variants must be an array of capture variants whose width and height are positive safe integers'
+
 const VALID = {
 	states: ['start-empty', 'answer-ideal'],
 	variants: [{ name: 'dark-390', width: 390, height: 844 }],
@@ -40,7 +43,12 @@ describe('Portfolio', () => {
 		['state is not a string', { state: 1 }],
 		['variants is not an array', { variants: 'dark-390' }],
 		['variants is missing', { variants: undefined }],
-		['a variant is not a record', { variants: [null] }],
+		['a variant is null', { variants: [null] }],
+		// An array carrying every field passes each property check, so only `isRecord(entry)` refuses it.
+		[
+			'a variant is an array carrying the fields of a record',
+			{ variants: [Object.assign([], { name: 'dark-390', width: 390, height: 844 })] },
+		],
 		['a variant name is not a string', { variants: [{ name: 1, width: 390, height: 844 }] }],
 		[
 			'a variant width is a string',
@@ -66,13 +74,44 @@ describe('Portfolio', () => {
 	})
 
 	it.each([
+		['zero', 0],
+		['negative', -1],
+		['NaN', Number.NaN],
+		['fractional', 1.5],
+		['infinite', Number.POSITIVE_INFINITY],
+		['beyond the safe integers', Number.MAX_SAFE_INTEGER + 1],
+	])(
+		'refuses a variant dimension that is %s with the exact positive-safe-integer limit',
+		(_label, size) => {
+			for (const field of ['width', 'height']) {
+				const variants = [{ name: 'dark-390', width: 390, height: 844, [field]: size }]
+				expect(() => Reflect.construct(Portfolio, [{ ...VALID, variants }])).toThrow(ContractError)
+				expect(() => Reflect.construct(Portfolio, [{ ...VALID, variants }])).toThrow(
+					expect.objectContaining({ name: 'ContractError', message: VARIANTS_REFUSAL }),
+				)
+			}
+		},
+	)
+
+	it('accepts the smallest and the largest positive safe integer for width and height', () => {
+		for (const field of ['width', 'height']) {
+			for (const size of [1, Number.MAX_SAFE_INTEGER]) {
+				const variants = [{ name: 'dark-390', width: 390, height: 844, [field]: size }]
+				expect(new Portfolio({ ...VALID, variants }).variant).toBe('dark-390')
+			}
+		}
+	})
+
+	it.each([
 		['variant', { variant: 'dark-1440' }, 'Capture variant "dark-1440" is not registered'],
 		['state', { state: 'answer-partial' }, 'Capture state "answer-partial" is not registered'],
 	])(
 		'refuses an unregistered %s with a plain Error, not a ContractError',
 		(_label, fault, message) => {
 			expect(() => Reflect.construct(Portfolio, [{ ...VALID, ...fault }])).toThrow(Error)
-			expect(() => Reflect.construct(Portfolio, [{ ...VALID, ...fault }])).toThrow(message)
+			expect(() => Reflect.construct(Portfolio, [{ ...VALID, ...fault }])).toThrow(
+				new Error(message),
+			)
 			expect(() => Reflect.construct(Portfolio, [{ ...VALID, ...fault }])).not.toThrow(
 				ContractError,
 			)

@@ -10,8 +10,8 @@ import {
 	isArray,
 	isBoolean,
 	isFunction,
-	isNumber,
 	isRecord,
+	isSafeInteger,
 	isString,
 	optionalOption,
 	requiredOption,
@@ -68,11 +68,15 @@ export class Portfolio implements PortfolioInterface {
 							(entry) =>
 								isRecord(entry) &&
 								isString(entry.name) &&
-								isNumber(entry.width) &&
-								isNumber(entry.height) &&
+								isSafeInteger(entry.width) &&
+								entry.width > 0 &&
+								isSafeInteger(entry.height) &&
+								entry.height > 0 &&
 								(entry.apply === undefined || isFunction(entry.apply)),
 						),
-					{ limit: 'an array of capture variants' },
+					{
+						limit: 'an array of capture variants whose width and height are positive safe integers',
+					},
 				),
 				variant: requiredOption(isString),
 				directory: requiredOption(isString),

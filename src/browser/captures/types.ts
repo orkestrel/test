@@ -75,6 +75,10 @@ export interface FrameResult {
  * configuration can serialize and hand to the suite that renders it. The change this adds is a
  * function, so it belongs to the suite rather than to that configuration: a variant a configuration
  * declares and a variant a capture run renders are the same row read at two depths.
+ *
+ * A portfolio refuses a variant whose `width` or `height` is not a positive safe integer: zero, a
+ * negative value, `NaN`, an infinity, and a fractional value each have no meaning as a capture
+ * viewport.
  */
 export interface CaptureVariant extends JourneyVariant {
 	/**
