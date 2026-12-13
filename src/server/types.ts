@@ -717,9 +717,10 @@ export interface ProgressPluginInterface {
 	/** Names the plugin to Vite. */
 	readonly name: string
 	/**
-	 * Replaces `'default'` in `vitest.config.reporters` with `ProgressReporter`, or appends it when
-	 * explicit reporters run beside a progress file destination, adding nothing while
-	 * `vitest.config.reporters` already holds a `ProgressReporter` from any copy of this package.
+	 * Replaces `'default'` or implicit `'minimal'` in `vitest.config.reporters` with
+	 * `ProgressReporter`, or appends it when explicit reporters (including `--reporter=minimal`) run
+	 * beside a progress file destination, adding nothing while `vitest.config.reporters` already
+	 * holds a `ProgressReporter` from any copy of this package.
 	 *
 	 * @remarks Mirrors the `configureVitest` hook of a Vitest plugin, which Vitest calls once per
 	 * project that carries the plugin and before it constructs the run's reporters.

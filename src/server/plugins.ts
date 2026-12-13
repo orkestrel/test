@@ -4,8 +4,9 @@ import { installProgressConsole, matchesProgressReporter, resolveProgressPaths }
 import { ProgressReporter } from './reporters/ProgressReporter.js'
 
 /**
- * Creates a Vitest plugin that replaces the default reporter with `ProgressReporter`, or appends it
- * when explicit `--reporter` flags are passed beside a progress file destination.
+ * Creates a Vitest plugin that replaces Vitest's default or agent-default minimal reporter with
+ * `ProgressReporter`, or appends it when explicit `--reporter` flags are passed beside a progress
+ * file destination.
  *
  * @param options - Optional reporter, stream, display mode, heartbeat, slow-threshold, and file settings.
  * @returns A Vitest plugin configuring `ProgressReporter` during `configureVitest`.
@@ -14,12 +15,13 @@ import { ProgressReporter } from './reporters/ProgressReporter.js'
  * project that carries it, and the hook makes no change while `vitest.config.reporters` already
  * holds a `ProgressReporter` from any copy of this package, read by its `PROGRESS_BRAND` brand.
  *
- * When `'default'` is present in `vitest.config.reporters`, it is replaced in place with
- * `new ProgressReporter(options)`. When explicit `--reporter` flags replaced `'default'`, those
- * explicit reporters remain intact, and when `options.file`, `outputFile.progress`, or
- * `ORKESTREL_PROGRESS_FILE` names at least one non-empty progress destination, `ProgressReporter` is
- * appended with `mode` defaulting to `'auto'` for a JSON file-output run or `'silent'` alongside
- * another terminal reporter.
+ * When `'default'` or an implicit `'minimal'` (Vitest's agent default when neither `--reporter` nor
+ * `--reporters` names `'minimal'`) is present in `vitest.config.reporters`, it is replaced in
+ * place with `new ProgressReporter(options)`. Explicit `--reporter` flags (including
+ * `--reporter=minimal`) remain intact, and when `options.file`, `outputFile.progress`, or
+ * `ORKESTREL_PROGRESS_FILE` names at least one non-empty progress destination, `ProgressReporter`
+ * is appended with `mode` defaulting to `'auto'` for a JSON file-output run or `'silent'`
+ * alongside another terminal reporter.
  *
  * @example
  * ```ts
@@ -39,8 +41,19 @@ export function createProgressPlugin(options?: ProgressReporterOptions): Progres
 		configureVitest({ vitest }: VitestPluginContext): void {
 			installProgressConsole(vitest.config)
 			if (vitest.config.reporters.some((entry) => matchesProgressReporter(entry))) return
+			const { reporter, reporters } = vitest.config.cliOptions
+			const explicitMinimal =
+				reporter === 'minimal' ||
+				(Array.isArray(reporter) && reporter.includes('minimal')) ||
+				reporters === 'minimal' ||
+				(Array.isArray(reporters) &&
+					reporters.some(
+						(entry) => entry === 'minimal' || (Array.isArray(entry) && entry[0] === 'minimal'),
+					))
 			const defaultIndex = vitest.config.reporters.findIndex(
-				(entry) => Array.isArray(entry) && entry[0] === 'default',
+				(entry) =>
+					Array.isArray(entry) &&
+					(entry[0] === 'default' || (!explicitMinimal && entry[0] === 'minimal')),
 			)
 			if (defaultIndex >= 0) {
 				vitest.config.reporters.splice(defaultIndex, 1, new ProgressReporter(options))
@@ -55,9 +68,9 @@ export function createProgressPlugin(options?: ProgressReporterOptions): Progres
 				const name = Array.isArray(entry) ? entry[0] : undefined
 				return (
 					name === 'dot' ||
+					name === 'minimal' ||
 					name === 'verbose' ||
 					name === 'tree' ||
-					name === 'minimal' ||
 					name === 'agent' ||
 					name === 'tap' ||
 					name === 'tap-flat' ||

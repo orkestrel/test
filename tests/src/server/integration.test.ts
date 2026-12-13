@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { extractProgressEvents, readProgress } from '@src/server'
 import {
 	CAPTURE_FLAGS,
+	createCleanAgentEnvironment,
 	createServerFixture,
 	readOutput,
 	renderPluginConfig,
@@ -251,11 +252,75 @@ describe('the progress plugin in a spawned Vitest run', { timeout: 30_000 }, () 
 			scratch,
 			renderPluginConfig({ root: true, projects: false, listed: false, named: false, path: false }),
 			[],
+			createCleanAgentEnvironment(),
 		)
 		expect([run.result.status, readOutput(run.result)]).toStrictEqual([0, expect.any(String)])
 		expect(run.instances).toBe(1)
 		expect(run.progress).toBeUndefined()
 		expect(run.result.stderr).toContain('PASSED 2/2 (2 passed, 0 failed, 0 skipped)')
+	})
+
+	it.for([
+		{ label: 'AI_AGENT', environment: createCleanAgentEnvironment({ AI_AGENT: '1' }) },
+		{ label: 'CLAUDECODE', environment: createCleanAgentEnvironment({ CLAUDECODE: '1' }) },
+	])(
+		'replaces Vitest minimal default under $label without requiring outputFile.progress',
+		async ({ environment }, { onTestFinished }) => {
+			const scratch = await createServerFixture('agent-default-run-')
+			onTestFinished(() => scratch.destroy())
+			const run = runVitestFixture(
+				scratch,
+				renderPluginConfig({
+					root: true,
+					projects: false,
+					listed: false,
+					named: false,
+					path: false,
+				}),
+				[],
+				environment,
+			)
+			expect([run.result.status, readOutput(run.result)]).toStrictEqual([0, expect.any(String)])
+			expect(run.instances).toBe(1)
+			expect(run.progress).toBeUndefined()
+			expect(run.result.stderr).toContain('PASSED 2/2 (2 passed, 0 failed, 0 skipped)')
+		},
+	)
+
+	it('preserves explicit --reporter=minimal without outputFile.progress and adds silent ProgressReporter beside outputFile.progress', async ({
+		onTestFinished,
+	}) => {
+		const bareScratch = await createServerFixture('explicit-minimal-bare-')
+		onTestFinished(() => bareScratch.destroy())
+		const bareRun = runVitestFixture(
+			bareScratch,
+			renderPluginConfig({ root: true, projects: false, listed: false, named: false, path: false }),
+			['--reporter=minimal'],
+			createCleanAgentEnvironment(),
+		)
+		expect([bareRun.result.status, readOutput(bareRun.result)]).toStrictEqual([
+			0,
+			expect.any(String),
+		])
+		expect(bareRun.instances).toBe(0)
+		expect(bareRun.progress).toBeUndefined()
+		expect(bareRun.result.stderr).not.toContain('PASSED 2/2')
+
+		const fileScratch = await createServerFixture('explicit-minimal-file-')
+		onTestFinished(() => fileScratch.destroy())
+		const fileRun = runVitestFixture(
+			fileScratch,
+			renderPluginConfig({ root: true, projects: false, listed: false, named: false, path: false }),
+			['--reporter=minimal', '--outputFile.progress=progress.jsonl'],
+			createCleanAgentEnvironment(),
+		)
+		expect([fileRun.result.status, readOutput(fileRun.result)]).toStrictEqual([
+			0,
+			expect.any(String),
+		])
+		expect(fileRun.instances).toBe(1)
+		expect(extractProgressEvents(fileRun.progress ?? '').at(-1)).toMatchObject({ event: 'end' })
+		expect(fileRun.result.stderr).not.toContain('PASSED 2/2')
 	})
 
 	it('narrates to stderr beside explicit --reporter=json when outputFile.json and outputFile.progress are set', async ({

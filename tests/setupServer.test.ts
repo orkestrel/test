@@ -593,25 +593,43 @@ describe('server and progress fixture helpers', () => {
 	it(
 		'builds a server fixture and runs Vitest fixture helpers against real configs',
 		{ timeout: 60_000 },
-		async () => {
+		async ({ onTestFinished }) => {
 			const scratch = await createServerFixture('setup-server-fixture-')
-			try {
-				const run = runVitestFixture(
-					scratch,
-					renderPluginConfig({
-						root: true,
-						projects: false,
-						listed: false,
-						named: true,
-						path: false,
-					}),
-					['--reporter=dot'],
-				)
-				expect(run.result.status).toBe(0)
-				expect(run.instances).toBe(1)
-			} finally {
+			const previousFixtureOmit = process.env.orkestrel_fixture_omit
+			onTestFinished(() => {
+				if (previousFixtureOmit === undefined) {
+					Reflect.deleteProperty(process.env, 'orkestrel_fixture_omit')
+				} else {
+					process.env.orkestrel_fixture_omit = previousFixtureOmit
+				}
 				scratch.destroy()
-			}
+			})
+			process.env.orkestrel_fixture_omit = 'inherited'
+			scratch.write(
+				'env.test.js',
+				[
+					"import { expect, it } from 'vitest'",
+					"it('reads filtered environment variables', () => {",
+					'\texpect(process.env.orkestrel_fixture_omit).toBeUndefined()',
+					'\texpect(process.env.ORKESTREL_FIXTURE_OMIT).toBeUndefined()',
+					"\texpect(process.env.ORKESTREL_FIXTURE_SET).toBe('active')",
+					'})',
+					'',
+				].join('\n'),
+			)
+			const config = renderPluginConfig({
+				root: true,
+				projects: false,
+				listed: false,
+				named: true,
+				path: false,
+			}).replace("include: ['one.test.js']", "include: ['env.test.js']")
+			const run = runVitestFixture(scratch, config, ['--reporter=dot'], {
+				ORKESTREL_FIXTURE_OMIT: undefined,
+				ORKESTREL_FIXTURE_SET: 'active',
+			})
+			expect(run.result.status).toBe(0)
+			expect(run.instances).toBe(1)
 
 			const nested = await recordProgressRun({
 				reporters: ['dot', 'json'],

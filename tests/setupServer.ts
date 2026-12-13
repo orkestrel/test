@@ -44,7 +44,7 @@ import {
 	writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { chromium } from 'playwright'
 import { resolveBrowser, resolvePinnedBrowser } from '../configs/browsers.js'
 import {
@@ -1038,6 +1038,50 @@ export const CAPTURE_FLAGS: readonly string[] = Object.freeze([
 	'--outputFile.progress=progress.jsonl',
 ])
 
+/** Holds `undefined` overrides clearing all `std-env` agent detection keys. */
+export const AGENT_ENVIRONMENT_CLEAR: Readonly<Record<string, undefined>> = Object.freeze({
+	AI_AGENT: undefined,
+	CLAUDECODE: undefined,
+	CLAUDE_CODE: undefined,
+	REPL_ID: undefined,
+	GEMINI_CLI: undefined,
+	CODEX_SANDBOX: undefined,
+	CODEX_THREAD_ID: undefined,
+	OPENCODE: undefined,
+	AUGMENT_AGENT: undefined,
+	GOOSE_PROVIDER: undefined,
+	JUNIE_DATA: undefined,
+	JUNIE_SHIM_PATH: undefined,
+	COPILOT_AGENT: undefined,
+	COPILOT_CLI: undefined,
+	CURSOR_AGENT: undefined,
+	EDITOR: undefined,
+	TERM_PROGRAM: undefined,
+})
+
+/**
+ * Builds an environment override record clearing all `std-env` agent detection signals and
+ * applying any optional test overrides.
+ *
+ * @param overrides - Optional environment variables merged after clearing agent detection keys.
+ * @returns A clean environment override record for `runVitestFixture`.
+ */
+export function createCleanAgentEnvironment(
+	overrides?: Readonly<Record<string, string | undefined>>,
+): Readonly<Record<string, string | undefined>> {
+	const pathEntry = Object.entries(process.env).find(([key]) => key.toLowerCase() === 'path')
+	const sanitizedPath =
+		pathEntry !== undefined && pathEntry[1] !== undefined && /\.pi[\\/]agent/u.test(pathEntry[1])
+			? {
+					PATH: pathEntry[1]
+						.split(delimiter)
+						.filter((segment) => !/\.pi[\\/]agent/u.test(segment))
+						.join(delimiter),
+				}
+			: {}
+	return { ...AGENT_ENVIRONMENT_CLEAR, ...sanitizedPath, ...overrides }
+}
+
 /** Names the package a fixture configuration imports the built server entry from. */
 export const SERVER_FIXTURE_PACKAGE = 'built-server'
 
@@ -1129,7 +1173,8 @@ export function renderPluginConfig(options: PluginFixtureOptions): string {
  * Runs the installed Vitest through `process.execPath` in a scratch directory over a fixture
  * configuration and the one passing case, and reads the progress file and JSON report it wrote.
  *
- * @param environment - Optional environment variables applied after clearing inherited Vitest and progress-file keys.
+ * @param environment - Optional environment overrides merged after clearing inherited Vitest,
+ * progress-file, and explicitly cleared keys (an `undefined` value omits an inherited variable).
  * @remarks The outer run's `VITEST` variables and its `ORKESTREL_PROGRESS_FILE` variable, in any
  * letter case, stay behind, so the spawned run starts as a consumer's would.
  */
@@ -1141,8 +1186,14 @@ export function runVitestFixture(
 ): VitestFixtureRun {
 	scratch.write('vitest.config.mjs', config)
 	scratch.write('one.test.js', PASSING_CASE_SOURCE)
+	const cleared = new Set(
+		environment === undefined ? [] : Object.keys(environment).map((key) => key.toLowerCase()),
+	)
 	const inherited = Object.entries(process.env).filter(
-		([name]) => !name.startsWith('VITEST') && name.toLowerCase() !== 'orkestrel_progress_file',
+		([name]) =>
+			!name.startsWith('VITEST') &&
+			name.toLowerCase() !== 'orkestrel_progress_file' &&
+			!cleared.has(name.toLowerCase()),
 	)
 	const overrides =
 		environment === undefined

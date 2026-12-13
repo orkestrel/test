@@ -686,4 +686,94 @@ describe('ProgressReporter', () => {
 			scratch.destroy()
 		}
 	})
+
+	it('replaces implicit Vitest minimal reporter with ProgressReporter while preserving explicit minimal and dot reporters', async () => {
+		const scratch = createScratch({
+			prefix: 'progress-minimal-',
+			files: { 'one.test.js': "it('passes', () => {})\n" },
+		})
+		const exit = process.exitCode
+		try {
+			const implicitMinimal = await createVitest(
+				'test',
+				{
+					root: scratch.path,
+					config: false,
+					watch: false,
+					globals: true,
+					include: ['*.test.js'],
+				},
+				{
+					test: { reporters: ['minimal'] },
+					plugins: [createProgressPlugin({ mode: 'silent' })],
+				},
+			)
+			try {
+				expect(implicitMinimal.config.reporters.length).toBe(1)
+				expect(implicitMinimal.config.reporters[0]).toBeInstanceOf(ProgressReporter)
+			} finally {
+				await implicitMinimal.close()
+			}
+
+			const explicitMinimalFlag = await createVitest(
+				'test',
+				{
+					root: scratch.path,
+					config: false,
+					watch: false,
+					globals: true,
+					include: ['*.test.js'],
+					reporter: 'minimal',
+				},
+				{ plugins: [createProgressPlugin({ mode: 'silent' })] },
+			)
+			try {
+				expect(explicitMinimalFlag.config.reporters.length).toBe(1)
+				expect(explicitMinimalFlag.config.reporters[0]).not.toBeInstanceOf(ProgressReporter)
+			} finally {
+				await explicitMinimalFlag.close()
+			}
+
+			const explicitMinimalList = await createVitest(
+				'test',
+				{
+					root: scratch.path,
+					config: false,
+					watch: false,
+					globals: true,
+					include: ['*.test.js'],
+					reporters: ['minimal'],
+				},
+				{ plugins: [createProgressPlugin({ mode: 'silent' })] },
+			)
+			try {
+				expect(explicitMinimalList.config.reporters.length).toBe(1)
+				expect(explicitMinimalList.config.reporters[0]).not.toBeInstanceOf(ProgressReporter)
+			} finally {
+				await explicitMinimalList.close()
+			}
+
+			const explicitDot = await createVitest(
+				'test',
+				{
+					root: scratch.path,
+					config: false,
+					watch: false,
+					globals: true,
+					include: ['*.test.js'],
+					reporters: ['dot'],
+				},
+				{ plugins: [createProgressPlugin({ mode: 'silent' })] },
+			)
+			try {
+				expect(explicitDot.config.reporters.length).toBe(1)
+				expect(explicitDot.config.reporters[0]).not.toBeInstanceOf(ProgressReporter)
+			} finally {
+				await explicitDot.close()
+			}
+		} finally {
+			process.exitCode = exit
+			scratch.destroy()
+		}
+	})
 })
