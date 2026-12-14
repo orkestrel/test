@@ -96,7 +96,7 @@
 		"@orkestrel/guide": "^0.0.40",
 		"@orkestrel/probe": "^0.0.38",
 		"@orkestrel/reason": "^0.0.30",
-		"@orkestrel/scaffold": "^0.0.164",
+		"@orkestrel/scaffold": "^0.0.165",
 		"@types/node": "^26.6.12",
 		"@vitest/browser-playwright": "^5.1.2",
 		"oxfmt": "^0.82.0",
