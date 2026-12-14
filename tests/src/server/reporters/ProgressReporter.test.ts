@@ -705,7 +705,7 @@ describe('ProgressReporter', () => {
 				},
 				{
 					test: { reporters: ['minimal'] },
-					plugins: [createProgressPlugin({ mode: 'silent' })],
+					plugins: [createProgressPlugin({ mode: 'silent', environment: {} })],
 				},
 			)
 			try {
@@ -725,7 +725,7 @@ describe('ProgressReporter', () => {
 					include: ['*.test.js'],
 					reporter: 'minimal',
 				},
-				{ plugins: [createProgressPlugin({ mode: 'silent' })] },
+				{ plugins: [createProgressPlugin({ mode: 'silent', environment: {} })] },
 			)
 			try {
 				expect(explicitMinimalFlag.config.reporters.length).toBe(1)
@@ -744,7 +744,7 @@ describe('ProgressReporter', () => {
 					include: ['*.test.js'],
 					reporters: ['minimal'],
 				},
-				{ plugins: [createProgressPlugin({ mode: 'silent' })] },
+				{ plugins: [createProgressPlugin({ mode: 'silent', environment: {} })] },
 			)
 			try {
 				expect(explicitMinimalList.config.reporters.length).toBe(1)
@@ -763,7 +763,7 @@ describe('ProgressReporter', () => {
 					include: ['*.test.js'],
 					reporters: ['dot'],
 				},
-				{ plugins: [createProgressPlugin({ mode: 'silent' })] },
+				{ plugins: [createProgressPlugin({ mode: 'silent', environment: {} })] },
 			)
 			try {
 				expect(explicitDot.config.reporters.length).toBe(1)
