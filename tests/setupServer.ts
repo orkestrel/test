@@ -4,7 +4,7 @@ import type { Server } from 'node:net'
 import type { Browser, FrameLocator, Page } from 'playwright'
 import type { TestContext } from 'vitest'
 import type { Reporter, Vitest } from 'vitest/node'
-import type { MatrixCase, MatrixReasonEngine, MatrixSubject } from '@src/core'
+import type { MatrixCase, MatrixReasonEngine, MatrixSubject, TLACase } from '@src/core'
 import type {
 	ChildHandle,
 	ProgressConsoleFilter,
@@ -2440,3 +2440,87 @@ export function collectMatrixRowCases(): readonly MatrixCase[] {
 export function buildProgressReporterGuards(): readonly MatrixSubject[] {
 	return PROGRESS_DESTINATIONS.map((destination) => ({ surface: 'reporter', destination }))
 }
+
+/** Lists the bounded TLA-ts concurrency specifications and their planted negative controls. */
+export const TLA_CASES: readonly TLACase[] = Object.freeze([
+	Object.freeze({
+		name: 'portfolioAdmission',
+		subjects: Object.freeze(['src/browser/captures/Portfolio.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'noConcurrentPlacement',
+			'observeAtMostOnce',
+			'pendingClearedOnFinish',
+		]),
+		states: 16,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noConcurrentPlacement',
+				from: "if (state.c1 !== 'idle') return\n\tif (state.pending === 'yes' || state.observed === 'yes') {\n\t\tstate.c1 = 'rejected'\n\t\treturn\n\t}",
+				to: "if (state.c1 !== 'idle') return",
+			}),
+			Object.freeze({
+				target: 'observeAtMostOnce',
+				from: "if (state.c2 !== 'idle') return\n\tif (state.pending === 'yes' || state.observed === 'yes') {\n\t\tstate.c2 = 'rejected'\n\t\treturn\n\t}",
+				to: "if (state.c2 !== 'idle') return",
+			}),
+			Object.freeze({
+				target: 'pendingClearedOnFinish',
+				from: "state.c1 = 'done'\n\tstate.activePlacements = state.activePlacements === 2 ? 1 : 0\n\tstate.observed = 'yes'\n\tstate.observedCount = state.observedCount === 0 ? 1 : 2\n\tstate.pending = 'no'",
+				to: "state.c1 = 'done'\n\tstate.activePlacements = state.activePlacements === 2 ? 1 : 0\n\tstate.observed = 'yes'\n\tstate.observedCount = state.observedCount === 0 ? 1 : 2",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'teardownLifecycle',
+		subjects: Object.freeze(['src/core/Teardown.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'singleActiveDestroy',
+			'noEarlySecondDestroy',
+			'nextWaveUnblockedAfterFailure',
+		]),
+		states: 16,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'singleActiveDestroy',
+				from: "if (state.tail !== 'free') return",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'noEarlySecondDestroy',
+				from: "if (state.tail === 'first') {\n\t\tstate.second = 'waiting'\n\t\treturn\n\t}",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'nextWaveUnblockedAfterFailure',
+				from: "state.firstFailed = 'yes'\n\tstate.firstRunning = 'no'\n\tstate.active = state.active === 2 ? 1 : 0\n\tstate.tail = 'free'",
+				to: "state.firstFailed = 'yes'\n\tstate.firstRunning = 'no'\n\tstate.active = state.active === 2 ? 1 : 0",
+			}),
+		]),
+	}),
+	Object.freeze({
+		name: 'waitAbortSleep',
+		subjects: Object.freeze(['src/core/helpers.ts', 'src/server/helpers.ts']),
+		deadlock: false,
+		invariants: Object.freeze(['noLeakedTimer', 'noLeakedListener', 'noFullSleepAfterAbort']),
+		states: 24,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noLeakedTimer',
+				from: "if (state.timerCleared !== 'yes') return",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'noLeakedListener',
+				from: "if (state.listenerCleared !== 'yes') return",
+				to: '',
+			}),
+			Object.freeze({
+				target: 'noFullSleepAfterAbort',
+				from: "if (state.phase !== 'sleeping') return\n\tif (state.signalAborted === 'yes') return",
+				to: "if (state.phase !== 'sleeping') return",
+			}),
+		]),
+	}),
+])

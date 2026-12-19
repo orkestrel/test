@@ -96,6 +96,7 @@ import {
 	selectUntypable,
 	targetToDeclaration,
 	TestChildHandle,
+	TLA_CASES,
 	writeConsumerProbe,
 	writeFile,
 	writeProject,
@@ -689,4 +690,19 @@ describe('server and progress fixture helpers', () => {
 			expect(rowCases).toHaveLength(1_152)
 		},
 	)
+
+	it('exports frozen TLA-ts case descriptors covering core concurrency protocols', () => {
+		expect(Object.isFrozen(TLA_CASES)).toBe(true)
+		expect(TLA_CASES).toHaveLength(3)
+		expect(
+			TLA_CASES.every(
+				(entry) =>
+					Object.isFrozen(entry) &&
+					entry.subjects.length > 0 &&
+					entry.invariants.length > 0 &&
+					entry.controls.length > 0 &&
+					entry.states > 0,
+			),
+		).toBe(true)
+	})
 })
