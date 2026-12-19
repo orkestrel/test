@@ -112,21 +112,25 @@ const sources = readInventory(root, ['src/core', 'src/server'], { extensions: ['
 Object.keys(sources)
 // ['src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts', 'src/core/index.ts',
 //  'src/core/matrices/constants.ts', 'src/core/matrices/helpers.ts', 'src/core/matrices/index.ts', 'src/core/matrices/parsers.ts',
-//  'src/core/matrices/types.ts', 'src/core/types.ts', 'src/core/validators.ts', 'src/server/Loopback.ts', 'src/server/constants.ts',
+//  'src/core/matrices/types.ts', 'src/core/tla/constants.ts', 'src/core/tla/helpers.ts', 'src/core/tla/index.ts',
+//  'src/core/tla/types.ts', 'src/core/types.ts', 'src/core/validators.ts', 'src/server/Loopback.ts', 'src/server/constants.ts',
 //  'src/server/factories.ts', 'src/server/helpers.ts', 'src/server/index.ts', 'src/server/matrices/helpers.ts',
 //  'src/server/matrices/index.ts', 'src/server/plugins.ts', 'src/server/reporters/ProgressNarrator.ts',
-//  'src/server/reporters/ProgressReporter.ts', 'src/server/types.ts', 'src/server/validators.ts']
+//  'src/server/reporters/ProgressReporter.ts', 'src/server/tla/helpers.ts', 'src/server/tla/index.ts', 'src/server/types.ts',
+//  'src/server/validators.ts']
 
 // The keys are paths; the values are the file contents.
 sources['src/core/index.ts']
 // "export * from './types.js'\nexport * from './constants.js'\nexport * from './validators.js'\n
-//  export * from './helpers.js'\nexport * from './factories.js'\nexport * from './Teardown.js'\nexport * from './matrices/index.js'\n"
+//  export * from './helpers.js'\nexport * from './factories.js'\nexport * from './Teardown.js'\n
+//  export * from './matrices/index.js'\nexport * from './tla/index.js'\n"
 
 // A target is a file or a directory. A named file is read whatever the extension filter says.
 Object.keys(readInventory(root, ['package.json', 'src/core'], { extensions: ['.ts'] }))
 // ['package.json', 'src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts',
 //  'src/core/index.ts', 'src/core/matrices/constants.ts', 'src/core/matrices/helpers.ts', 'src/core/matrices/index.ts',
-//  'src/core/matrices/parsers.ts', 'src/core/matrices/types.ts', 'src/core/types.ts', 'src/core/validators.ts']
+//  'src/core/matrices/parsers.ts', 'src/core/matrices/types.ts', 'src/core/tla/constants.ts', 'src/core/tla/helpers.ts',
+//  'src/core/tla/index.ts', 'src/core/tla/types.ts', 'src/core/types.ts', 'src/core/validators.ts']
 
 // An `exclude` entry matches whole key segments. A file key drops that file.
 Object.keys(
@@ -134,7 +138,8 @@ Object.keys(
 )
 // ['src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts',
 //  'src/core/matrices/constants.ts', 'src/core/matrices/helpers.ts', 'src/core/matrices/index.ts', 'src/core/matrices/parsers.ts',
-//  'src/core/matrices/types.ts', 'src/core/types.ts', 'src/core/validators.ts']
+//  'src/core/matrices/types.ts', 'src/core/tla/constants.ts', 'src/core/tla/helpers.ts', 'src/core/tla/index.ts',
+//  'src/core/tla/types.ts', 'src/core/types.ts', 'src/core/validators.ts']
 
 // A directory key prunes its whole subtree.
 Object.keys(
@@ -142,7 +147,8 @@ Object.keys(
 )
 // ['src/core/Teardown.ts', 'src/core/constants.ts', 'src/core/factories.ts', 'src/core/helpers.ts',
 //  'src/core/index.ts', 'src/core/matrices/constants.ts', 'src/core/matrices/helpers.ts', 'src/core/matrices/index.ts',
-//  'src/core/matrices/parsers.ts', 'src/core/matrices/types.ts', 'src/core/types.ts', 'src/core/validators.ts']
+//  'src/core/matrices/parsers.ts', 'src/core/matrices/types.ts', 'src/core/tla/constants.ts', 'src/core/tla/helpers.ts',
+//  'src/core/tla/index.ts', 'src/core/tla/types.ts', 'src/core/types.ts', 'src/core/validators.ts']
 ```
 
 Keys are root-relative and `/`-separated whatever the host separator is. The suite gates that proof

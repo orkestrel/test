@@ -95,7 +95,9 @@ await new GuideCommand({
 		createResourceFactory,
 		createSignal,
 		createTeardown,
+		describeTLAFinding,
 		dropMatrixRow,
+		extractTLACitations,
 		feedChunks,
 		filterMatrixRows,
 		findMatrixWitness,
@@ -106,6 +108,7 @@ await new GuideCommand({
 		readProperty,
 		renderMatrixFindings,
 		renderMatrixOwed,
+		renderTLAFindings,
 		replaceMatrixOutcome,
 		replaceMatrixRow,
 		replaceMatrixWhy,
@@ -122,6 +125,7 @@ await new GuideCommand({
 		scanMatrixSpoken,
 		scanMatrixTransitions,
 		scanMatrixUnlisted,
+		scanTLASource,
 		sliceChunks,
 		STATECHART_ATTRIBUTES,
 		STATECHART_STATUSES,
@@ -140,12 +144,16 @@ await new GuideCommand({
 		executeNodeProbe,
 		executeNodeScript,
 		listMatrices,
+		listTLASpecs,
 		readHostLoad,
 		readInventory,
 		readMatrices,
 		readMatrix,
+		readTLASpec,
 		requestUpgrade,
 		resolveContained,
+		scanTLA,
+		scanTLACitations,
 		supportsDirectoryLinks,
 		supportsFileLinks,
 		terminateChild,
@@ -827,6 +835,68 @@ await new GuideCommand({
 			}
 		})
 
+		// guides/test.md → Patterns → "Check TLA-ts state models".
+		it('lists, scans, cites, model-checks, and renders a worked TLA-ts model', async () => {
+			const spec = [
+				'// Traces: src/gate.ts:1',
+				'const state: { open: boolean } = { open: false }',
+				'export function toggle(): void { state.open = !state.open }',
+				'export function valid(): boolean { return state.open || !state.open }',
+			].join('\n')
+			const entry = {
+				name: 'gate',
+				subjects: ['src/gate.ts'],
+				deadlock: false,
+				invariants: ['valid'],
+				states: 8,
+				controls: [{ target: 'valid', from: 'state.open || !state.open', to: '!state.open' }],
+			}
+			const scratch = createScratch({
+				files: {
+					'src/gate.ts': 'export const open = false\n',
+					'tla/gate.tla.ts': spec,
+				},
+			})
+			try {
+				const names = listTLASpecs(`${scratch.path}/tla`)
+				const source = readTLASpec(`${scratch.path}/tla`, requireValue(names[0]))
+				expect(names).toStrictEqual(['gate'])
+				expect(extractTLACitations(source).traces).toStrictEqual(['src/gate.ts:1'])
+				expect(scanTLASource('gate', source)).toStrictEqual([])
+				expect(scanTLACitations(scratch.path, entry, source)).toStrictEqual([])
+				const result = await scanTLA(
+					{
+						compile: async () => ({
+							source: '',
+							config: 'INVARIANT valid',
+							exportCounts: { functions: 2, called: 2, calledOnLiterals: 0 },
+							notes: [],
+							preparedModules: [{ name: 'ESNative' }],
+						}),
+						parseConfig: () => ({ invariants: ['valid'], checkDeadlock: false }),
+						formatValue: String,
+						check: async (input) => ({
+							status: input.isContinued === true ? 'success' : 'invariant-violation',
+							generatedStates: 2,
+							distinctStates: 2,
+							queuedStates: 0,
+							depth: 1,
+							...(input.isContinued === true ? {} : { violation: { name: 'valid', trace: [] } }),
+						}),
+					},
+					entry,
+					source,
+				)
+				expect(result.findings).toStrictEqual([])
+				expect(
+					describeTLAFinding({ name: 'gate', rule: 'header', detail: 'Missing header.' }),
+				).toBe('gate [header]: Missing header.')
+				expect(renderTLAFindings([])).toBe('')
+			} finally {
+				scratch.destroy()
+			}
+		})
+
 		// guides/test.md → Patterns → "Read a source inventory". The root is this workspace, as the
 		// fence's own comment says it is, so the keys are this package's real files.
 		it('keys a walk workspace-relative, takes a named file whatever the filter says, and excludes below a directory', () => {
@@ -845,6 +915,10 @@ await new GuideCommand({
 				'src/core/matrices/index.ts',
 				'src/core/matrices/parsers.ts',
 				'src/core/matrices/types.ts',
+				'src/core/tla/constants.ts',
+				'src/core/tla/helpers.ts',
+				'src/core/tla/index.ts',
+				'src/core/tla/types.ts',
 				'src/core/types.ts',
 				'src/core/validators.ts',
 			])
@@ -865,6 +939,10 @@ await new GuideCommand({
 				'src/core/matrices/index.ts',
 				'src/core/matrices/parsers.ts',
 				'src/core/matrices/types.ts',
+				'src/core/tla/constants.ts',
+				'src/core/tla/helpers.ts',
+				'src/core/tla/index.ts',
+				'src/core/tla/types.ts',
 				'src/core/types.ts',
 				'src/core/validators.ts',
 			])
@@ -886,6 +964,10 @@ await new GuideCommand({
 				'src/core/matrices/index.ts',
 				'src/core/matrices/parsers.ts',
 				'src/core/matrices/types.ts',
+				'src/core/tla/constants.ts',
+				'src/core/tla/helpers.ts',
+				'src/core/tla/index.ts',
+				'src/core/tla/types.ts',
 				'src/core/types.ts',
 				'src/core/validators.ts',
 			])
@@ -908,6 +990,10 @@ await new GuideCommand({
 				'src/core/matrices/index.ts',
 				'src/core/matrices/parsers.ts',
 				'src/core/matrices/types.ts',
+				'src/core/tla/constants.ts',
+				'src/core/tla/helpers.ts',
+				'src/core/tla/index.ts',
+				'src/core/tla/types.ts',
 				'src/core/types.ts',
 				'src/core/validators.ts',
 			])
