@@ -57,11 +57,14 @@ import { cpus, freemem, tmpdir, totalmem } from 'node:os'
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { createStyler, strip, stripControls } from '@orkestrel/console'
 import {
 	attempt,
 	holds,
 	isArray,
+	isFunction,
 	isInteger,
 	isNumber,
 	isObject,
@@ -716,6 +719,60 @@ export function alignLoopClock(offset = 0): void {
 	while (performance.now() - crossed < offset) {
 		// Keep the offset within the same macrotask.
 	}
+}
+
+/**
+ * Reads the V8 collector, exposing it at runtime when the process started without `--expose-gc`.
+ *
+ * @returns A function that runs one full collection.
+ * @throws Thrown when the runtime exposes no `gc` function after the flag is set. The error reads
+ * `Expected gc to be a function after setFlagsFromString('--expose-gc'), got <typeof>`.
+ * @remarks The flag is set through `v8.setFlagsFromString` and the collector read from a fresh
+ * context, so a test needs no launch flag. A collection is a request to V8, so pair it with
+ * {@link settleHeap} before reading `process.memoryUsage()`.
+ *
+ * @example
+ * ```ts
+ * import { readCollector } from '@orkestrel/test/server'
+ *
+ * const collect = readCollector()
+ * collect() // runs one full collection
+ * ```
+ */
+export function readCollector(): () => void {
+	setFlagsFromString('--expose-gc')
+	const collect: unknown = runInNewContext('gc')
+	// Node defines gc in every fresh context after the flag is set, so the refusal is unproven; a runtime that ignores --expose-gc would drive it.
+	if (!isFunction(collect)) {
+		throw new Error(
+			`Expected gc to be a function after setFlagsFromString('--expose-gc'), got ${typeof collect}`,
+		)
+	}
+	return () => void collect()
+}
+
+/**
+ * Runs three collections with a real timer turn between each, so closes, finalizers, and
+ * weak-reference callbacks can run before the heap is read.
+ *
+ * @param collect - The collector {@link readCollector} returns.
+ * @remarks Each turn is a real 10-millisecond delay that yields to queued closes and finalization
+ * callbacks between collections; it waits on no other process.
+ *
+ * @example
+ * ```ts
+ * import { readCollector, settleHeap } from '@orkestrel/test/server'
+ *
+ * await settleHeap(readCollector())
+ * process.memoryUsage().heapUsed // the heap after the collections settle
+ * ```
+ */
+export async function settleHeap(collect: () => void): Promise<void> {
+	collect()
+	await waitForDelay(10)
+	collect()
+	await waitForDelay(10)
+	collect()
 }
 
 /**

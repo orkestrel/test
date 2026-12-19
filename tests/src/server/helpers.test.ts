@@ -88,6 +88,7 @@ import {
 	PROGRESS_BRAND,
 	ProgressReporter,
 	readCapture,
+	readCollector,
 	readErrorCode,
 	readFileSnapshot,
 	readHostLoad,
@@ -113,6 +114,7 @@ import {
 	wrapProgressConsole,
 	resolveProgressMode,
 	resolveProgressPaths,
+	settleHeap,
 	supportsCase,
 	supportsMode,
 	terminateChild,
@@ -161,6 +163,42 @@ describe('loop clock', () => {
 		expect(() => {
 			for (const span of spans) expect(span).toBeGreaterThanOrEqual(10)
 		}).toThrow(/greater than or equal to 10/)
+	})
+})
+
+describe('readCollector', () => {
+	it('returns a function that frees an object nothing references', async () => {
+		const collect = readCollector()
+		const ref = new WeakRef({ payload: Array.from({ length: 1_000 }, () => 0) })
+		await waitForDelay(0)
+		collect()
+
+		expect(ref.deref()).toBeUndefined()
+	})
+
+	it('returns a collector on repeated reads', () => {
+		expect(typeof readCollector()).toBe('function')
+		expect(typeof readCollector()).toBe('function')
+	})
+})
+
+describe('settleHeap', () => {
+	it('runs three collections separated by real timer turns', async () => {
+		const stamps = createRecorder<readonly [number]>()
+		await settleHeap(() => stamps.handler(performance.now()))
+		const [first, second, third] = stamps.calls.map(([stamp]) => stamp)
+
+		expect(stamps.count).toBe(3)
+		expect(requireValue(second) - requireValue(first)).toBeGreaterThanOrEqual(10 - TIMER_LEAD)
+		expect(requireValue(third) - requireValue(second)).toBeGreaterThanOrEqual(10 - TIMER_LEAD)
+	})
+
+	it('frees a weakly held object the current job still keeps alive', async () => {
+		const collect = readCollector()
+		const ref = new WeakRef({ payload: Array.from({ length: 1_000 }, () => 0) })
+		await settleHeap(collect)
+
+		expect(ref.deref()).toBeUndefined()
 	})
 })
 

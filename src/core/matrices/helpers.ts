@@ -1,3 +1,4 @@
+import type { StateTransition } from '../types.js'
 import type {
 	Matrix,
 	MatrixAtom,
@@ -1089,6 +1090,33 @@ export function replaceMatrixWhy(matrix: Matrix, id: string, why: string): Matri
 }
 
 /**
+ * Clones a matrix case with one observed outcome value replaced or added.
+ *
+ * @param entry - The source case.
+ * @param key - The observed outcome name to overwrite or add.
+ * @param value - The replacement scalar outcome value.
+ * @returns A shallow clone of `entry` whose `observed` record carries `value` under `key`.
+ * @remarks The clone is a negative control: a case whose observed outcome disagrees with its
+ * matrix must fail the check that consumes it.
+ *
+ * @example
+ * ```ts
+ * import type { MatrixCase } from '@orkestrel/test'
+ * import { replaceMatrixObserved } from '@orkestrel/test'
+ *
+ * const entry: MatrixCase = { label: 'idle --(start)--> busy', subject: {}, observed: { to: 'busy' } }
+ * replaceMatrixObserved(entry, 'to', 'idle').observed // { to: 'idle' }
+ * ```
+ */
+export function replaceMatrixObserved(
+	entry: MatrixCase,
+	key: string,
+	value: MatrixValue,
+): MatrixCase {
+	return { ...entry, observed: { ...entry.observed, [key]: value } }
+}
+
+/**
  * Clones a matrix with an appended conflicting duplicate of row `id`.
  *
  * @param matrix - The source matrix.
@@ -1136,6 +1164,62 @@ export function buildMatrixSubjects(
 		(subjects, [field, values]) =>
 			subjects.flatMap((subject) => values.map((value) => ({ ...subject, [field]: value }))),
 		[{}],
+	)
+}
+
+/**
+ * Builds the state-transition table a lifecycle matrix concludes for every state and event pair.
+ *
+ * @typeParam TState - The states the entity moves between, as a string-literal union.
+ * @typeParam TEvent - The events the entity accepts, as a string-literal union.
+ * @param matrix - The parsed lifecycle matrix, whose condition columns are `from` and `event` and
+ * whose outcome column is `to`.
+ * @param states - Every state the entity can hold, in table order; each is both a `from` and a
+ * permitted `to`.
+ * @param events - Every event the entity accepts, in table order.
+ * @param time - Whether to resolve `'ruled'` target rules or `'today'` active rules.
+ * @returns One row per pair, states outer and events inner, named `<from> --(<event>)--> <to>`.
+ * @throws Thrown when any pair concludes no `to` or a `to` outside `states`. One `Error` lists every
+ * such pair and reads ``Matrix "<scope>" resolves outcome `to` outside the listed states in <bad>
+ * of <total> cells: (from="<from>", event="<event>") -> <value or no value>; …. Expected one of
+ * [<states>].``
+ * @remarks The row's `from` and `event` come from the iteration and `to` from the matrix, so a
+ * lifecycle table typed against the entity's own unions fails to typecheck when `states` or `events`
+ * name a member the entity lacks.
+ *
+ * @example
+ * ```ts
+ * import { buildMatrixTransitions, parseMatrix } from '@orkestrel/test'
+ *
+ * const matrix = parseMatrix('lamp', LAMP_MATRIX_TEXT) // a lifecycle matrix over `off` and `on`
+ * const rows = buildMatrixTransitions(matrix, ['off', 'on'], ['toggle'], 'today')
+ * rows.map((row) => row.name) // ['off --(toggle)--> on', 'on --(toggle)--> off']
+ * ```
+ */
+export function buildMatrixTransitions<TState extends string, TEvent extends string>(
+	matrix: Matrix,
+	states: readonly TState[],
+	events: readonly TEvent[],
+	time: MatrixTime,
+): ReadonlyArray<StateTransition<TState, TEvent>> {
+	const cells = states.flatMap((from) =>
+		events.map((event) => {
+			const value = resolveMatrix(matrix, { from, event }, time).to
+			return { from, event, value, to: states.find((state) => state === value) }
+		}),
+	)
+	const unlisted = cells.filter(({ to }) => to === undefined)
+	if (unlisted.length > 0) {
+		const listed = unlisted.map(
+			({ from, event, value }) =>
+				`(from=${JSON.stringify(from)}, event=${JSON.stringify(event)}) -> ${value === undefined ? 'no value' : JSON.stringify(value)}`,
+		)
+		throw new Error(
+			`Matrix ${JSON.stringify(matrix.scope)} resolves outcome \`to\` outside the listed states in ${unlisted.length} of ${cells.length} cells: ${listed.join('; ')}. Expected one of ${JSON.stringify(states)}.`,
+		)
+	}
+	return cells.flatMap(({ from, event, to }) =>
+		to === undefined ? [] : [{ name: `${from} --(${event})--> ${to}`, from, event, to }],
 	)
 }
 

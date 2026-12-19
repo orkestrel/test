@@ -26,6 +26,18 @@ export interface RecorderInterface<TArgs extends readonly unknown[]> {
 	clear(): void
 }
 
+/** Holds a fetch double that refuses every request, with the abort signal each request init carried. */
+export interface RefusingFetchInterface {
+	/**
+	 * Lists the abort signal each request init carried, oldest first.
+	 *
+	 * @remarks Each read lists the requests refused so far, so read `signals` again after a later request.
+	 */
+	readonly signals: readonly AbortSignal[]
+	/** Holds the fetch function to hand to the code under test; it reads no `this`, so it works detached. */
+	readonly fetch: typeof globalThis.fetch
+}
+
 /**
  * Subscribes handlers to a typed event source.
  *
@@ -170,6 +182,21 @@ export interface TextWaitOptions extends WaitOptions {
 	readonly exact?: boolean
 	/** Holds a sentence the reading must no longer carry when the wait resolves. */
 	readonly absent?: string
+}
+
+/**
+ * Configures which strings a collection over a value reads.
+ *
+ * @remarks
+ * A result's texts and its record keys differ in who authored them: a key is the schema's, a value
+ * is the run's. `keyed` names the choice, and `exclude` drops a subtree the reader owns another
+ * proof for, such as a trace that narrates the run.
+ */
+export interface TextCollectionOptions {
+	/** Determines whether record keys count as texts beside record values. Default: `false`. */
+	readonly keyed?: boolean
+	/** Names record keys whose entries and everything beneath them are left out. Default: none. */
+	readonly exclude?: readonly string[]
 }
 
 /**

@@ -16,6 +16,7 @@ import {
 	collect,
 	collectSelectorClasses,
 	collectStream,
+	collectTexts,
 	createHostileValues,
 	createRecorder,
 	decodeJSONLines,
@@ -1348,6 +1349,95 @@ describe('collectSelectorClasses', () => {
 		]) {
 			expect(() => collectSelectorClasses(selector)).toThrow(`Unreadable selector: ${selector}`)
 		}
+	})
+})
+
+describe('collectTexts', () => {
+	const result = {
+		message: 'ready',
+		trace: ['step one'],
+		parts: [{ label: 'a' }, { label: 'b' }],
+	}
+
+	it('collects every string value depth-first with array entries in index order', () => {
+		expect(collectTexts(result)).toStrictEqual(['ready', 'step one', 'a', 'b'])
+	})
+
+	it('places each record key before the texts beneath it when keyed', () => {
+		expect(collectTexts(result, { keyed: true })).toStrictEqual([
+			'message',
+			'ready',
+			'trace',
+			'step one',
+			'parts',
+			'label',
+			'a',
+			'label',
+			'b',
+		])
+	})
+
+	it('drops a named key and everything beneath it', () => {
+		expect(collectTexts(result, { exclude: ['trace'] })).toStrictEqual(['ready', 'a', 'b'])
+		expect(
+			collectTexts({ parts: [{ trace: 'hidden', label: 'shown' }] }, { exclude: ['trace'] }),
+		).toStrictEqual(['shown'])
+		expect(collectTexts(result, { keyed: true, exclude: ['parts'] })).toStrictEqual([
+			'message',
+			'ready',
+			'trace',
+			'step one',
+		])
+	})
+
+	it('returns the string itself for a string and nothing for other values', () => {
+		expect(collectTexts('text')).toStrictEqual(['text'])
+		expect(collectTexts('text', { keyed: true })).toStrictEqual(['text'])
+		expect(
+			collectTexts([
+				1,
+				Number.NaN,
+				-0,
+				true,
+				null,
+				undefined,
+				1n,
+				Symbol('label'),
+				() => 'label',
+				new Date(0),
+				Object.assign(new Date(0), { label: 'stamp' }),
+				new Map([['key', 'value']]),
+				new Set(['member']),
+			]),
+		).toStrictEqual([])
+		expect(collectTexts({})).toStrictEqual([])
+		expect(collectTexts([])).toStrictEqual([])
+	})
+
+	it('reads a shared reference once and ends a cycle', () => {
+		const shared = ['shared']
+		const cyclic: Record<string, unknown> = { name: 'loop' }
+		cyclic.self = cyclic
+
+		expect(collectTexts({ first: shared, second: shared })).toStrictEqual(['shared'])
+		expect(collectTexts({ first: shared, middle: 'between', second: shared })).toStrictEqual([
+			'shared',
+			'between',
+		])
+		expect(collectTexts(cyclic)).toStrictEqual(['loop'])
+		expect(collectTexts(cyclic, { keyed: true })).toStrictEqual(['name', 'loop', 'self'])
+	})
+
+	it('reads a wide array and a deep nest without exhausting the stack or the argument limit', () => {
+		const wide = Array.from({ length: 200_000 }, () => 'x')
+		const deep = Array.from({ length: 20_000 }).reduce<unknown>((inner) => [inner], 'bottom')
+
+		expect(collectTexts(wide)).toHaveLength(200_000)
+		expect(collectTexts(deep)).toStrictEqual(['bottom'])
+	})
+
+	it('keeps the same text each time it appears under different keys', () => {
+		expect(collectTexts({ a: 'same', b: 'same' })).toStrictEqual(['same', 'same'])
 	})
 })
 

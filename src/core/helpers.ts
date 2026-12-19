@@ -8,6 +8,7 @@ import type {
 	RetryOptions,
 	SignalRegistration,
 	StateScenario,
+	TextCollectionOptions,
 	TextWaitOptions,
 	WaitOptions,
 } from './types.js'
@@ -21,6 +22,8 @@ import {
 	isInteger,
 	isNumber,
 	isObject,
+	isRecord,
+	isString,
 	isSymbol,
 	settle,
 } from '@orkestrel/contract'
@@ -544,6 +547,58 @@ export function decodeJSONLines(text: string): readonly unknown[] {
 		}
 	}
 	return values
+}
+
+/**
+ * Collects every string a value holds, reading arrays and records and nothing else.
+ *
+ * @param value - The value to read, such as a result record, a definition, or a subject.
+ * @param options - Selects whether record keys count and which keys to leave out.
+ * @returns The strings in depth-first order: array entries in index order, and for each record
+ * entry its key (when `keyed`) before the texts beneath its value.
+ * @remarks `keyed` counts each record key as a text ahead of its value's texts. Each array and
+ * record is read once per call, so a cycle ends the walk and a shared
+ * reference contributes its texts at its first position only. A key named in `exclude` drops its
+ * entry and everything beneath it, whatever record holds it. Numbers, booleans, `null`, functions,
+ * and class instances other than arrays contribute nothing.
+ *
+ * @example
+ * ```ts
+ * import { collectTexts } from '@orkestrel/test'
+ *
+ * const result = { message: 'ready', trace: ['step one'], parts: [{ label: 'a' }] }
+ * collectTexts(result) // ['ready', 'step one', 'a']
+ * collectTexts(result, { keyed: true }) // ['message', 'ready', 'trace', 'step one', 'parts', 'label', 'a']
+ * collectTexts(result, { exclude: ['trace'] }) // ['ready', 'a']
+ * ```
+ */
+export function collectTexts(
+	value: unknown,
+	options: TextCollectionOptions = {},
+): readonly string[] {
+	const { keyed = false, exclude = [] } = options
+	const pending: unknown[] = [value]
+	const seen = new Set<unknown>()
+	const texts: string[] = []
+	while (pending.length > 0) {
+		const current = pending.pop()
+		if (isString(current)) {
+			texts.push(current)
+		} else if (isArray<unknown>(current) && !seen.has(current)) {
+			seen.add(current)
+			for (const child of current.toReversed()) pending.push(child)
+		} else if (isRecord(current) && !seen.has(current)) {
+			seen.add(current)
+			const entries = Object.entries(current)
+				.filter(([key]) => !exclude.includes(key))
+				.toReversed()
+			for (const [key, child] of entries) {
+				pending.push(child)
+				if (keyed) pending.push(key)
+			}
+		}
+	}
+	return texts
 }
 
 /**

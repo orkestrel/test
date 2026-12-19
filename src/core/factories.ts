@@ -2,6 +2,7 @@ import type {
 	EventSourceInterface,
 	RecorderInterface,
 	RecorderMap,
+	RefusingFetchInterface,
 	ResourceFactoryInterface,
 	SignalInterface,
 	SignalRegistration,
@@ -299,6 +300,66 @@ export function createResourceFactory(): ResourceFactoryInterface {
 			destroyed.handler(id)
 		},
 	}
+}
+
+/**
+ * Creates a fetch double that records the abort signal each request's init carries and rejects with `Error('fetch failed')`.
+ *
+ * @returns The double with its recorded signals and the fetch function to hand to the code under test.
+ * @remarks Reaches no network and reads neither the target nor the abort state: a request carrying an
+ * aborted signal still rejects with `fetch failed`, and a request whose init signal is absent or `null`
+ * records nothing. A signal carried only by a `Request` input is not read.
+ *
+ * @example
+ * ```ts
+ * const refusing = createRefusingFetch()
+ * await refusing.fetch('https://example.test/chat', { signal: AbortSignal.timeout(1000) }).catch(() => undefined)
+ * refusing.signals.length // 1
+ * ```
+ */
+export function createRefusingFetch(): RefusingFetchInterface {
+	const recorded = createRecorder<readonly [signal: AbortSignal]>()
+	return {
+		get signals() {
+			return recorded.calls.map(([signal]) => signal)
+		},
+		// `_input` conforms to fetch's parameter order; the target is unread.
+		fetch(_input, init) {
+			const signal = init?.signal
+			if (signal !== null && signal !== undefined) recorded.handler(signal)
+			return Promise.reject(new Error('fetch failed'))
+		},
+	}
+}
+
+/**
+ * Creates a fetch function that answers every request with a fresh `200` NDJSON response of the chunks.
+ *
+ * @param chunks - The text chunks the body delivers, each UTF-8 encoded as one read, in order.
+ * @returns A fetch function that streams the chunks and closes the body.
+ * @remarks Ignores the request target and init, signal included.
+ *
+ * @example
+ * ```ts
+ * const fetcher = createStreamingFetch(['{"done":false}\n', '{"done":true}\n'])
+ * const response = await fetcher('https://example.test/chat')
+ * await response.text() // '{"done":false}\n{"done":true}\n'
+ * ```
+ */
+export function createStreamingFetch(chunks: readonly string[]): typeof globalThis.fetch {
+	return () =>
+		Promise.resolve(
+			new Response(
+				new ReadableStream<Uint8Array>({
+					start(controller) {
+						const encoder = new TextEncoder()
+						for (const chunk of chunks) controller.enqueue(encoder.encode(chunk))
+						controller.close()
+					},
+				}),
+				{ headers: { 'Content-Type': 'application/x-ndjson' } },
+			),
+		)
 }
 
 /**

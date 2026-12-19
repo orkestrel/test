@@ -5,8 +5,10 @@ import {
 	createHostileValues,
 	createRecorder,
 	createRecorders,
+	createRefusingFetch,
 	createResourceFactory,
 	createSignal,
+	createStreamingFetch,
 	createTeardown,
 	invokeUnchecked,
 	requireValue,
@@ -279,6 +281,179 @@ describe('createResourceFactory', () => {
 		expect(next).toBeGreaterThan(first)
 		expect(factory.created.calls).toStrictEqual([[first], [next]])
 		expect(factory.destroyed.calls).toStrictEqual([[next], [first]])
+	})
+})
+
+describe('createRefusingFetch', () => {
+	it('rejects every request with an Error reading fetch failed', async () => {
+		const refusing = createRefusingFetch()
+
+		await expect(refusing.fetch('https://example.test/chat')).rejects.toStrictEqual(
+			new Error('fetch failed'),
+		)
+		await expect(
+			refusing.fetch('https://example.test/chat', { method: 'POST' }),
+		).rejects.toStrictEqual(new Error('fetch failed'))
+	})
+
+	it('lists the signals of requests in call order', async () => {
+		const refusing = createRefusingFetch()
+		const first = new AbortController()
+		const second = new AbortController()
+
+		await expect(
+			refusing.fetch('https://example.test/a', { signal: first.signal }),
+		).rejects.toThrow('fetch failed')
+		await expect(
+			refusing.fetch('https://example.test/b', { signal: second.signal }),
+		).rejects.toThrow('fetch failed')
+
+		expect(refusing.signals).toHaveLength(2)
+		expect(refusing.signals[0]).toBe(first.signal)
+		expect(refusing.signals[1]).toBe(second.signal)
+	})
+
+	it('lists a request that follows an earlier read of the signals', async () => {
+		const refusing = createRefusingFetch()
+		const controller = new AbortController()
+
+		expect(refusing.signals).toStrictEqual([])
+		await expect(
+			refusing.fetch('https://example.test/a', { signal: controller.signal }),
+		).rejects.toThrow('fetch failed')
+
+		expect(refusing.signals).toHaveLength(1)
+		expect(refusing.signals[0]).toBe(controller.signal)
+	})
+
+	it('records nothing for a request whose init signal is absent or null', async () => {
+		const refusing = createRefusingFetch()
+
+		await expect(refusing.fetch('https://example.test/a')).rejects.toThrow('fetch failed')
+		await expect(refusing.fetch('https://example.test/a', {})).rejects.toThrow('fetch failed')
+		await expect(refusing.fetch('https://example.test/a', { signal: null })).rejects.toThrow(
+			'fetch failed',
+		)
+
+		expect(refusing.signals).toStrictEqual([])
+	})
+
+	it('records and refuses a request whose signal has already aborted', async () => {
+		const refusing = createRefusingFetch()
+		const controller = new AbortController()
+		controller.abort()
+
+		await expect(
+			refusing.fetch('https://example.test/a', { signal: controller.signal }),
+		).rejects.toStrictEqual(new Error('fetch failed'))
+
+		expect(refusing.signals).toHaveLength(1)
+		expect(refusing.signals[0]?.aborted).toBe(true)
+	})
+
+	it('records nothing for a signal carried only by a Request input', async () => {
+		const refusing = createRefusingFetch()
+		const controller = new AbortController()
+		const request = new Request('https://example.test/a', { signal: controller.signal })
+
+		await expect(refusing.fetch(request)).rejects.toThrow('fetch failed')
+
+		expect(refusing.signals).toStrictEqual([])
+	})
+
+	it('records the signal when the fetch function is read off the double', async () => {
+		const refusing = createRefusingFetch()
+		const { fetch: detached } = refusing
+		const controller = new AbortController()
+
+		await expect(detached('https://example.test/a', { signal: controller.signal })).rejects.toThrow(
+			'fetch failed',
+		)
+
+		expect(refusing.signals).toHaveLength(1)
+		expect(refusing.signals[0]).toBe(controller.signal)
+	})
+
+	it('keeps the signals of two doubles apart', async () => {
+		const first = createRefusingFetch()
+		const second = createRefusingFetch()
+		const controller = new AbortController()
+
+		await expect(
+			first.fetch('https://example.test/a', { signal: controller.signal }),
+		).rejects.toThrow('fetch failed')
+
+		expect(first.signals).toHaveLength(1)
+		expect(second.signals).toStrictEqual([])
+	})
+})
+
+describe('createStreamingFetch', () => {
+	it('delivers each chunk as its own read in order and then closes the body', async () => {
+		const fetcher = createStreamingFetch(['{"a":1}\n', '{"b":', '2}\n'])
+		const response = await fetcher('https://example.test/chat')
+		const reader = requireValue(response.body).getReader()
+		const decoder = new TextDecoder()
+
+		const first = await reader.read()
+		const second = await reader.read()
+		const third = await reader.read()
+		const end = await reader.read()
+
+		expect(decoder.decode(first.value)).toBe('{"a":1}\n')
+		expect(decoder.decode(second.value)).toBe('{"b":')
+		expect(decoder.decode(third.value)).toBe('2}\n')
+		expect(end.done).toBe(true)
+	})
+
+	it('encodes multi-byte text as UTF-8 bytes', async () => {
+		const fetcher = createStreamingFetch(['é\n'])
+		const response = await fetcher('https://example.test/chat')
+		const reader = requireValue(response.body).getReader()
+
+		const read = await reader.read()
+
+		expect(read.value).toStrictEqual(new Uint8Array([0xc3, 0xa9, 0x0a]))
+	})
+
+	it('answers with a 200 response that names the NDJSON media type', async () => {
+		const response = await createStreamingFetch(['{}\n'])('https://example.test/chat')
+
+		expect(response.status).toBe(200)
+		expect(response.ok).toBe(true)
+		expect(response.headers.get('content-type')).toBe('application/x-ndjson')
+	})
+
+	it('closes an empty body when no chunk is supplied', async () => {
+		const response = await createStreamingFetch([])('https://example.test/chat')
+		const reader = requireValue(response.body).getReader()
+
+		const end = await reader.read()
+
+		expect(end.done).toBe(true)
+	})
+
+	it('builds a fresh response for every request', async () => {
+		const fetcher = createStreamingFetch(['{}\n'])
+
+		const first = await fetcher('https://example.test/a')
+		const second = await fetcher('https://example.test/b')
+
+		expect(second).not.toBe(first)
+		await expect(first.text()).resolves.toBe('{}\n')
+		await expect(second.text()).resolves.toBe('{}\n')
+	})
+
+	it('ignores the request target and init, an aborted signal included', async () => {
+		const controller = new AbortController()
+		controller.abort()
+
+		const response = await createStreamingFetch(['{}\n'])('https://example.test/other', {
+			method: 'DELETE',
+			signal: controller.signal,
+		})
+
+		await expect(response.text()).resolves.toBe('{}\n')
 	})
 })
 

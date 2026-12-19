@@ -1,10 +1,11 @@
 import type { LogicalDefinition } from '@orkestrel/reason'
-import type { Matrix } from '@src/core'
+import type { Matrix, MatrixCase } from '@src/core'
 import { createLogicalReasoner, createReason, isLogicalDefinition } from '@orkestrel/reason'
 import {
 	appendMatrixConflict,
 	buildMatrixDefinition,
 	buildMatrixSubjects,
+	buildMatrixTransitions,
 	collectMatrixOwed,
 	collectMatrixSamples,
 	collectMatrixValues,
@@ -19,6 +20,7 @@ import {
 	readMatrixRow,
 	renderMatrixFindings,
 	renderMatrixOwed,
+	replaceMatrixObserved,
 	replaceMatrixOutcome,
 	replaceMatrixRow,
 	replaceMatrixWhy,
@@ -572,5 +574,127 @@ describe('matrix scanners', () => {
 		expect(
 			resolveMatrix(declared, { effect: true, scope: false, message: true }, 'ruled'),
 		).toStrictEqual({ valid: 'yes' })
+	})
+})
+
+const LAMP_MATRIX = [
+	'# Lamp',
+	'',
+	'Transitions of a lamp.',
+	'',
+	'## Reading',
+	'',
+	'- Each cell concludes `to`.',
+	'',
+	'## Axes',
+	'',
+	'| column | part      | from   |',
+	'| ------ | --------- | ------ |',
+	'| from   | condition | Prior  |',
+	'| event  | condition | Action |',
+	'| to     | outcome   | Next   |',
+	'',
+	'## Transitions',
+	'',
+	'| id     | from | event  | to  | why        | state        | today |',
+	'| ------ | ---- | ------ | --- | ---------- | ------------ | ----- |',
+	'| lamp-1 | off  | toggle | on  | Lights.    | holds        |       |',
+	'| lamp-2 | on   | toggle | off | Dims.      | holds        |       |',
+	'| lamp-3 | off  | reset  | off | Stays off. | holds        |       |',
+	'| lamp-4 | on   | reset  | off | Dims.      | owed target  | on    |',
+].join('\n')
+
+describe('buildMatrixTransitions', () => {
+	const matrix = parseMatrix('lamp', LAMP_MATRIX)
+	const states = ['off', 'on'] as const
+	const events = ['toggle', 'reset'] as const
+
+	it('builds one named row per state and event pair with states outer and events inner', () => {
+		const rows = buildMatrixTransitions(matrix, states, events, 'ruled')
+
+		expect(rows.map((row) => row.name)).toStrictEqual([
+			'off --(toggle)--> on',
+			'off --(reset)--> off',
+			'on --(toggle)--> off',
+			'on --(reset)--> off',
+		])
+		expect(rows[0]).toStrictEqual({
+			name: 'off --(toggle)--> on',
+			from: 'off',
+			event: 'toggle',
+			to: 'on',
+		})
+	})
+
+	it('reads the ruled target at time ruled and the active target at time today', () => {
+		const ruled = buildMatrixTransitions(matrix, states, events, 'ruled')
+		const today = buildMatrixTransitions(matrix, states, events, 'today')
+
+		expect(ruled.find((row) => row.from === 'on' && row.event === 'reset')?.to).toBe('off')
+		expect(today.find((row) => row.from === 'on' && row.event === 'reset')?.to).toBe('on')
+		expect(today.filter((row) => row.from === 'off').map((row) => row.to)).toStrictEqual(
+			ruled.filter((row) => row.from === 'off').map((row) => row.to),
+		)
+	})
+
+	it('throws one message naming every pair whose target is absent or unlisted', () => {
+		const planted = replaceMatrixOutcome(dropMatrixRow(matrix, 'lamp-3'), 'lamp-1', 'to', 'broken')
+
+		expect(() => buildMatrixTransitions(planted, states, events, 'ruled')).toThrow(
+			'Matrix "lamp" resolves outcome `to` outside the listed states in 2 of 4 cells: (from="off", event="toggle") -> "broken"; (from="off", event="reset") -> no value. Expected one of ["off","on"].',
+		)
+	})
+
+	it('throws for a single unlisted cell and names only that cell', () => {
+		const planted = replaceMatrixOutcome(matrix, 'lamp-1', 'to', 'broken')
+
+		expect(() => buildMatrixTransitions(planted, states, events, 'ruled')).toThrow(
+			'in 1 of 4 cells: (from="off", event="toggle") -> "broken".',
+		)
+	})
+
+	it('returns an empty table when no state or no event is listed', () => {
+		expect(buildMatrixTransitions(matrix, [], events, 'ruled')).toStrictEqual([])
+		expect(buildMatrixTransitions(matrix, states, [], 'ruled')).toStrictEqual([])
+	})
+})
+
+describe('replaceMatrixObserved', () => {
+	const entry: MatrixCase = {
+		label: 'off --(toggle)--> on',
+		subject: { from: 'off', event: 'toggle' },
+		observed: { to: 'on', outcome: 'ok' },
+	}
+
+	it('overwrites one observed value and keeps the label, subject, and other observed keys', () => {
+		const replaced = replaceMatrixObserved(entry, 'to', 'off')
+
+		expect(replaced).toStrictEqual({
+			label: 'off --(toggle)--> on',
+			subject: { from: 'off', event: 'toggle' },
+			observed: { to: 'off', outcome: 'ok' },
+		})
+	})
+
+	it('adds an observed key the source case lacks', () => {
+		expect(replaceMatrixObserved(entry, 'count', 2).observed).toStrictEqual({
+			to: 'on',
+			outcome: 'ok',
+			count: 2,
+		})
+	})
+
+	it('leaves the source case unchanged', () => {
+		replaceMatrixObserved(entry, 'to', 'off')
+
+		expect(entry.observed).toStrictEqual({ to: 'on', outcome: 'ok' })
+	})
+
+	it('makes the clone fail the matrix check the source case passes', () => {
+		const matrix = parseMatrix('lamp', LAMP_MATRIX)
+		const match: MatrixCase = { subject: { from: 'off', event: 'toggle' }, observed: { to: 'on' } }
+
+		expect(scanMatrixCases(matrix, [match])).toStrictEqual([])
+		expect(scanMatrixCases(matrix, [replaceMatrixObserved(match, 'to', 'broken')])).toHaveLength(1)
 	})
 })
