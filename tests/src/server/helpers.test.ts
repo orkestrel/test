@@ -49,6 +49,7 @@ import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import {
 	captureError,
+	captureProduction,
 	createRecorder,
 	requireValue,
 	retryUntil,
@@ -1406,6 +1407,40 @@ describe('destroyScratch', () => {
 			expect(existsSync(scratch.path)).toBe(true)
 		} finally {
 			scratch.destroy()
+		}
+	})
+
+	it('rejects immediately when the abort signal fires during a retry interval', async () => {
+		const backing = createScratch()
+		const calls = createRecorder<[]>()
+		const controller = new AbortController()
+		const reason = new Error('scratch abort mid-sleep')
+		const started = performance.now()
+		setTimeout(() => controller.abort(reason), 10)
+		try {
+			const outcome = await captureProduction(() =>
+				destroyScratch(
+					{
+						...backing,
+						destroy: () => {
+							calls.handler()
+							throw new Error('busy')
+						},
+					},
+					{
+						budget: 5_000,
+						interval: 2_000,
+						signal: controller.signal,
+					},
+				),
+			)
+			const caught = outcome.status === 'fulfilled' ? undefined : outcome.reason
+
+			expect(caught).toBe(reason)
+			expect(calls.count).toBe(1)
+			expect(performance.now() - started).toBeLessThan(500)
+		} finally {
+			backing.destroy()
 		}
 	})
 })

@@ -225,6 +225,30 @@ describe('waitForCondition', () => {
 			waitForCondition('invalid interval', () => true, { interval: -1 }),
 		).rejects.toThrow('Wait interval')
 	})
+
+	it('rejects immediately when the abort signal fires during the poll interval', async () => {
+		const controller = new AbortController()
+		const reason = new Error('abort mid-sleep')
+		const reads = new TestCounter()
+		const started = performance.now()
+		setTimeout(() => controller.abort(reason), 10)
+
+		const outcome = await captureProduction(() =>
+			waitForCondition(
+				'long sleep',
+				() => {
+					reads.increment()
+					return false
+				},
+				{ budget: 5_000, interval: 2_000, signal: controller.signal },
+			),
+		)
+		const caught = outcome.status === 'fulfilled' ? undefined : outcome.reason
+
+		expect(caught).toBe(reason)
+		expect(reads.count).toBe(1)
+		expect(performance.now() - started).toBeLessThan(500)
+	})
 })
 
 describe('waitForText', () => {
@@ -584,6 +608,31 @@ describe('retryUntil', () => {
 
 		expect(caught).toBe(reason)
 		expect(calls.count).toBe(1)
+	})
+
+	it('rejects immediately when the abort signal fires during the retry interval', async () => {
+		const controller = new AbortController()
+		const reason = new Error('retry abort mid-sleep')
+		const calls = new TestCounter()
+		const started = performance.now()
+		setTimeout(() => controller.abort(reason), 10)
+
+		const outcome = await captureProduction(() =>
+			retryUntil(
+				'long retry sleep',
+				() => {
+					calls.increment()
+					return false
+				},
+				Boolean,
+				{ budget: 5_000, interval: 2_000, signal: controller.signal },
+			),
+		)
+		const caught = outcome.status === 'fulfilled' ? undefined : outcome.reason
+
+		expect(caught).toBe(reason)
+		expect(calls.count).toBe(1)
+		expect(performance.now() - started).toBeLessThan(500)
 	})
 })
 

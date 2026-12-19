@@ -647,7 +647,27 @@ export async function destroyScratch(
 				})
 			}
 		}
-		await waitForDelay(interval)
+		const signal = options?.signal
+		if (signal === undefined) {
+			await waitForDelay(interval)
+		} else {
+			signal.throwIfAborted()
+			const cleanup = new AbortController()
+			const timer = Promise.withResolvers<void>()
+			const handle = setTimeout(timer.resolve, interval)
+			const aborted = new Promise<never>((_resolve, reject) => {
+				signal.addEventListener('abort', () => reject(signal.reason), {
+					once: true,
+					signal: cleanup.signal,
+				})
+			})
+			try {
+				await Promise.race([timer.promise, aborted])
+			} finally {
+				clearTimeout(handle)
+				cleanup.abort()
+			}
+		}
 	}
 }
 
