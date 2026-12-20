@@ -95,7 +95,7 @@ so network-controlled descriptions never enter agent instruction context.
 | `@orkestrel/table`      | `0.0.24`  | L2    |
 | `@orkestrel/template`   | `0.0.25`  | L4    |
 | `@orkestrel/terminal`   | `0.0.37`  | L3    |
-| `@orkestrel/test`       | `0.0.63`  | L4    |
+| `@orkestrel/test`       | `0.0.64`  | L4    |
 | `@orkestrel/timeout`    | `0.0.24`  | L1    |
 | `@orkestrel/tool`       | `0.0.31`  | L2    |
 | `@orkestrel/toolbox`    | `0.0.45`  | L6    |
