@@ -74,19 +74,26 @@ export function readChooserListeners(page: Page, event: 'filechooser' | 'close')
 	return count
 }
 
-/** Creates a real browser page with the tester-frame boundary a chooser command receives. */
-export async function createChooserFixture(): Promise<{
+/** Launches the pinned real browser a chooser fixture runs in. */
+export async function launchChooserBrowser(): Promise<Browser> {
+	const options = resolveBrowser(resolvePinnedBrowser(), process.platform, process.env)
+	return options.connectOptions === undefined
+		? await chromium.launch({ headless: true, ...options.launchOptions })
+		: await chromium.connect(options.connectOptions)
+}
+
+/**
+ * Creates a real browser page with the tester-frame boundary a chooser command receives. Pass a
+ * shared browser to reuse it; the caller then owns closing it and the fixture page.
+ */
+export async function createChooserFixture(shared?: Browser): Promise<{
 	readonly browser: Browser
 	readonly page: Page
 	readonly iframe: FrameLocator
 	readonly selector: string
 	readonly duplicate: string
 }> {
-	const options = resolveBrowser(resolvePinnedBrowser(), process.platform, process.env)
-	const browser =
-		options.connectOptions === undefined
-			? await chromium.launch({ headless: true, ...options.launchOptions })
-			: await chromium.connect(options.connectOptions)
+	const browser = shared ?? (await launchChooserBrowser())
 	try {
 		const page = await browser.newPage()
 		await page.setContent('<iframe title="Chooser fixture"></iframe>')
@@ -103,7 +110,7 @@ export async function createChooserFixture(): Promise<{
 			duplicate: 'input[type=file]',
 		}
 	} catch (error) {
-		await browser.close()
+		if (shared === undefined) await browser.close()
 		throw error
 	}
 }

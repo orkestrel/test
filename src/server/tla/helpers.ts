@@ -7,12 +7,31 @@ import type {
 	TLASpec,
 	TLATier,
 } from '@src/core'
+import type { CacheOptions } from '../types.js'
+import type { TLAScanOptions } from './types.js'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { isArray, isNumber, isRecord, isString } from '@orkestrel/contract'
+import {
+	attempt,
+	canonicalStringify,
+	isArray,
+	isInteger,
+	isNumber,
+	isRecord,
+	isString,
+	pickDefined,
+} from '@orkestrel/contract'
 import { extractTLACitations, scanTLASource, TLA_DEFAULT_HEAP, TLA_DEFAULT_STORED } from '@src/core'
-import { requireContained } from '../helpers.js'
+import { TLA_CACHE_OPTIONS } from '../constants.js'
+import {
+	computeCacheKey,
+	readCache,
+	requireContained,
+	resolveCacheDirectory,
+	resolveCacheLimit,
+	writeCache,
+} from '../helpers.js'
 
 /**
  * Lists sorted TLA-ts specification stem names stored inside a directory.
@@ -131,13 +150,46 @@ export function scanTLACitations(
  * @param engine - The structural {@link TLAEngineInterface} implementation (for example `import * as tla from 'tla'`).
  * @param entry - The {@link TLACase} contract and state budget for the specification.
  * @param source - The raw TypeScript specification source text.
+ * @param options - The cache settings, merged over `TLA_CACHE_OPTIONS`; `tools` and `variables`
+ * extend the defaults.
  * @returns Search statistics, compiler tier, and every finding discovered.
+ * @throws Thrown when the merged cache `limit` is not a positive integer or its `scope` is not one
+ * path segment, before any scan runs and whether or not the cache is on.
+ * @remarks A result with zero findings for a case with at least one planted control, every one of
+ * which fired, is stored as a cache entry keyed by `source` and the canonical JSON of `entry`. The
+ * entry carries its key, `name`, `tier`, and counts as stored data. A later call with byte-identical
+ * inputs checks the embedded key and `name`, refuses a `tier` other than `native` or `canonical`,
+ * requires empty `findings` and nonnegative integer counts with `distinct` within `entry.states`,
+ * and returns the stored `tier` and counts, skipping the compile, the checks, and the mutant
+ * controls. An entry that is not valid or not a regular file is a miss, and a zero-finding rescan
+ * with a fired control overwrites it. A case with no controls is never stored, so it rescans each
+ * call. The cache is advisory: an identity that cannot be read turns it off for the call, and a
+ * failed write leaves the returned result unchanged. The key describes the `tla` copy resolved from
+ * `root`, read from disk at call time: its files by path, size, modification time, installed
+ * version, and listed integrity, never by content. `engine` is not part of the key, because a
+ * caller-supplied engine carries no identity; pass `{ cache: { enabled: false } }` with a scripted
+ * engine or any engine other than that copy. Reinstalling `tla`, or editing an installed dependency
+ * in place without changing its version, is outside the key: start a new process after a reinstall,
+ * because a reinstall inside a running process can store the old engine's result under the new key,
+ * and pass `{ cache: { enabled: false } }` after an in-place edit.
  */
 export async function scanTLA<TSpec extends TLASpec, TConfig extends TLAConfig>(
 	engine: TLAEngineInterface<TSpec, TConfig>,
 	entry: TLACase,
 	source: string,
+	options?: TLAScanOptions,
 ): Promise<TLAResult> {
+	const cache: CacheOptions = {
+		...TLA_CACHE_OPTIONS,
+		...pickDefined(options?.cache),
+		tools: [...new Set([...(TLA_CACHE_OPTIONS.tools ?? []), ...(options?.cache?.tools ?? [])])],
+		variables: [
+			...new Set([...(TLA_CACHE_OPTIONS.variables ?? []), ...(options?.cache?.variables ?? [])]),
+		],
+	}
+	resolveCacheLimit(cache)
+	resolveCacheDirectory(cache)
+
 	const staticFindings = scanTLASource(entry.name, source)
 	if (staticFindings.length > 0) {
 		return Object.freeze({
@@ -147,6 +199,45 @@ export async function scanTLA<TSpec extends TLASpec, TConfig extends TLAConfig>(
 			depth: 0,
 			findings: staticFindings,
 		})
+	}
+
+	const canonical = canonicalStringify(entry)
+	const digest =
+		canonical === undefined || entry.controls.length === 0
+			? undefined
+			: computeCacheKey(cache, [source, canonical])
+	const stored = digest === undefined ? undefined : readCache(cache, digest)
+	const parsed = stored === undefined ? undefined : attempt((): unknown => JSON.parse(stored))
+	if (parsed?.success === true && isRecord(parsed.value)) {
+		const hit = parsed.value
+		const hitTier: unknown = Reflect.get(hit, 'tier')
+		const hitGenerated: unknown = Reflect.get(hit, 'generated')
+		const hitDistinct: unknown = Reflect.get(hit, 'distinct')
+		const hitDepth: unknown = Reflect.get(hit, 'depth')
+		const hitFindings: unknown = Reflect.get(hit, 'findings')
+		if (
+			Reflect.get(hit, 'key') === digest &&
+			Reflect.get(hit, 'name') === entry.name &&
+			(hitTier === 'native' || hitTier === 'canonical') &&
+			isInteger(hitGenerated) &&
+			hitGenerated >= 0 &&
+			isInteger(hitDistinct) &&
+			hitDistinct >= 0 &&
+			hitDistinct <= entry.states &&
+			isInteger(hitDepth) &&
+			hitDepth >= 0 &&
+			isArray(hitFindings) &&
+			hitFindings.length === 0
+		) {
+			return Object.freeze({
+				name: entry.name,
+				tier: hitTier,
+				generated: hitGenerated,
+				distinct: hitDistinct,
+				depth: hitDepth,
+				findings: Object.freeze([]),
+			})
+		}
 	}
 
 	const findings: TLAFinding[] = []
@@ -826,7 +917,7 @@ export async function scanTLA<TSpec extends TLASpec, TConfig extends TLAConfig>(
 		}
 	}
 
-	return Object.freeze({
+	const result: TLAResult = Object.freeze({
 		name: entry.name,
 		tier,
 		generated,
@@ -834,4 +925,8 @@ export async function scanTLA<TSpec extends TLASpec, TConfig extends TLAConfig>(
 		depth,
 		findings: Object.freeze(findings),
 	})
+	if (digest !== undefined && findings.length === 0) {
+		attempt(() => writeCache(cache, digest, JSON.stringify({ key: digest, ...result })))
+	}
+	return result
 }

@@ -800,3 +800,111 @@ export interface HostLoad {
 	/** Holds this process's user and system processor milliseconds. */
 	readonly own: number
 }
+
+/**
+ * Configures where one check's cached results live and what identity keys them.
+ *
+ * @remarks Entries live at `<root>/tmp/cache/<scope>/<key>.json`. Every key joins the scope; the
+ * Node version, platform, and architecture; this package's version in the built layout; the bytes
+ * of this package's modules (in the source layout the server helper and constants modules and every
+ * `.ts` file in the server and core `tla` directories, in the built layout the server and core
+ * bundles); this package's transitive `dependencies`; each tool with its transitive
+ * `dependencies`; the named host variables; and the caller's parts. Each package joins as its
+ * installed name, version, and lockfile integrity; tool files join by path, size, and modification
+ * time, never by content. The key is read from disk at call time and describes the tool copies
+ * resolved from `root`. An installed tool file edited in place with its size and modification time
+ * preserved keeps its key. Anyone who can write `<root>/tmp/cache/<scope>` can plant a `<key>.json`
+ * that a later call accepts, because the key derives from readable inputs and the entry embeds the
+ * key; trust the cache directory like source.
+ */
+export interface CacheOptions {
+	/** Names the cache directory below `tmp/cache`, written as one path segment. */
+	readonly scope: string
+	/**
+	 * Lists the installed package names, resolved from `root`, whose version, transitive
+	 * dependencies, and files outside `node_modules` join every key. Default: none.
+	 */
+	readonly tools?: readonly string[]
+	/** Lists the host environment variable names whose values join every key. Default: none. */
+	readonly variables?: readonly string[]
+	/**
+	 * Names the workspace directory holding `tmp/cache` and resolving `tools`; a relative path
+	 * resolves from `process.cwd()`. Default: `process.cwd()`.
+	 */
+	readonly root?: string
+	/** Caps the entries kept in the scope, removing the oldest first. Default: `CACHE_LIMIT`. */
+	readonly limit?: number
+	/**
+	 * If `true`, reads and writes entries outside a release lifecycle script; if `false`, reads and
+	 * writes nothing. Default: `true` only when `ORKESTREL_TEST_CACHE` equals `1` and the helper
+	 * module resolves inside `node_modules`. npm resets `npm_lifecycle_event` for a nested `npm run`,
+	 * so a `prepublishOnly` script that runs `npm test` reads `test`; unset `ORKESTREL_TEST_CACHE` in
+	 * that script.
+	 */
+	readonly enabled?: boolean
+	/**
+	 * Supplies the environment variables read for `ORKESTREL_TEST_CACHE` and `npm_lifecycle_event`.
+	 * A release lifecycle event in `process.env` refuses the cache as well. Default: `process.env`.
+	 */
+	readonly environment?: Readonly<Record<string, string | undefined>>
+}
+
+/** Represents one tool package file whose identity joins a cache key. */
+export interface CacheFile {
+	/** Holds the package-relative path, joined with `/`. */
+	readonly path: string
+	/** Holds the file size in bytes. */
+	readonly size: number
+	/** Holds the file's modification time in milliseconds since the Unix epoch. */
+	readonly mtime: number
+}
+
+/** Represents one module file of this package whose content joins a cache key. */
+export interface CacheModule {
+	/** Holds the real path of the file. */
+	readonly path: string
+	/** Holds the lowercase hexadecimal SHA-256 digest of the file's bytes. */
+	readonly digest: string
+}
+
+/** Represents one installed package whose name, version, and integrity join a cache key. */
+export interface CachePackage {
+	/** Names the package as its dependent declares it. */
+	readonly name: string
+	/** Holds the installed `package.json` version. */
+	readonly version: string
+	/** Holds the `integrity` npm's hidden lockfile lists for the installed copy; absent when unlisted. */
+	readonly integrity?: string
+}
+
+/** Represents one installed tool package whose identity joins a cache key. */
+export interface CacheTool extends CachePackage {
+	/** Lists every package the tool's `dependencies` reach, sorted by name and version. */
+	readonly dependencies: readonly CachePackage[]
+	/** Lists every file in the package outside `node_modules`, sorted by path. */
+	readonly files: readonly CacheFile[]
+}
+
+/** Represents every input one cache key digests. */
+export interface CacheIdentity {
+	/** Names the cache directory below `tmp/cache`. */
+	readonly scope: string
+	/** Holds the Node version, as `process.version` reports it. */
+	readonly node: string
+	/** Holds this package's `package.json` version in the built layout; absent in the source layout. */
+	readonly version?: string
+	/** Names the host platform, as `process.platform` reports it. */
+	readonly platform: string
+	/** Names the processor architecture, as `process.arch` reports it. */
+	readonly arch: string
+	/** Lists every package this package's own `dependencies` reach, sorted by name and version. */
+	readonly dependencies: readonly CachePackage[]
+	/** Lists each tool package in the order `CacheOptions.tools` names them. */
+	readonly tools: readonly CacheTool[]
+	/** Lists this package's own module files, sorted by path. */
+	readonly modules: readonly CacheModule[]
+	/** Maps each named host environment variable to its value, absent when it is unset. */
+	readonly variables: Readonly<Record<string, string | undefined>>
+	/** Lists the caller's inputs, in order. */
+	readonly parts: readonly string[]
+}

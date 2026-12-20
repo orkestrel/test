@@ -4,6 +4,12 @@ import type { ChooserRequest, WaitOptions } from '@src/core'
 import type { FileChooser, Page } from 'playwright'
 import type { SerializedError, TestCase, TestModule, TestSuite } from 'vitest/node'
 import type {
+	CacheFile,
+	CacheIdentity,
+	CacheModule,
+	CacheOptions,
+	CachePackage,
+	CacheTool,
 	ChildHandle,
 	ChooserContext,
 	HostLoad,
@@ -34,18 +40,22 @@ import type {
 } from './types.js'
 import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
 	closeSync,
+	constants,
+	existsSync,
 	fstatSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
+	opendirSync,
 	openSync,
 	readdirSync,
 	readFileSync,
 	readSync,
 	realpathSync,
+	renameSync,
 	rmSync,
 	statSync,
 	symlinkSync,
@@ -53,8 +63,9 @@ import {
 } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { request as requestHTTP } from 'node:http'
+import { createRequire } from 'node:module'
 import { cpus, freemem, tmpdir, totalmem } from 'node:os'
-import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
+import { dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 import { setFlagsFromString } from 'node:v8'
@@ -74,6 +85,13 @@ import {
 import { createNDJSONParser } from '@orkestrel/ndjson'
 import { checkBounds, waitForDelay, waitForEvent } from '@src/core'
 import {
+	CACHE_ENTRY_LIMIT,
+	CACHE_ENVIRONMENT,
+	CACHE_FILE_LIMIT,
+	CACHE_LIFECYCLES,
+	CACHE_LIMIT,
+	CACHE_PACKAGE_LIMIT,
+	CACHE_STALE_MS,
 	PROGRESS_BRAND,
 	PROGRESS_CONSOLE_BRAND,
 	PROGRESS_DIFF_LIMIT,
@@ -2653,4 +2671,687 @@ export function computeHostBusy(before: HostLoad, after: HostLoad): number {
 	)
 	const own = Math.max(0, after.own - before.own)
 	return total > 0 ? Math.min(1, Math.max(0, (busy - own) / total)) : Number.NaN
+}
+
+/**
+ * Checks whether an environment names a release lifecycle event.
+ *
+ * @param environment - The environment variables to read `npm_lifecycle_event` from.
+ * @returns True if `npm_lifecycle_event` is one of `CACHE_LIFECYCLES`; false otherwise.
+ * @example
+ * ```ts
+ * import { matchesCacheRelease } from '@orkestrel/test/server'
+ *
+ * matchesCacheRelease({ npm_lifecycle_event: 'prepublishOnly' }) // true
+ * matchesCacheRelease({ npm_lifecycle_event: 'test' }) // false
+ * ```
+ */
+export function matchesCacheRelease(
+	environment: Readonly<Record<string, string | undefined>>,
+): boolean {
+	const lifecycle = environment['npm_lifecycle_event']
+	return lifecycle !== undefined && CACHE_LIFECYCLES.includes(lifecycle)
+}
+
+/**
+ * Resolves whether the result cache reads and writes for one call.
+ *
+ * @param options - The cache switch and environment.
+ * @param helper - The path of the module the cache helpers load from.
+ * @param host - The process environment, read for a release lifecycle event alone.
+ * @returns True if the cache reads and writes; false otherwise.
+ * @remarks A release lifecycle event in `options.environment` or in `host` refuses the cache, even
+ * under `enabled: true`. npm resets `npm_lifecycle_event` for a nested `npm run`, so the refusal
+ * detects only the top-level lifecycle event; leave `ORKESTREL_TEST_CACHE` unset for release runs.
+ * Otherwise `enabled` decides, and without it the cache is on only when `ORKESTREL_TEST_CACHE` in
+ * `options.environment` equals `1` and `helper` sits inside `node_modules`. Set
+ * `ORKESTREL_TEST_CACHE=1` in the environment of the process that runs the tests.
+ * @example
+ * ```ts
+ * import { resolveCacheEnabled } from '@orkestrel/test/server'
+ *
+ * resolveCacheEnabled({ scope: 'lint', enabled: true, environment: {} }, '/repo/src/server/helpers.ts', { npm_lifecycle_event: 'publish' }) // false
+ * resolveCacheEnabled({ scope: 'lint', environment: { ORKESTREL_TEST_CACHE: '1' } }, '/repo/node_modules/@orkestrel/test/dist/src/server/index.js', {}) // true
+ * ```
+ */
+export function resolveCacheEnabled(
+	options: CacheOptions,
+	helper: string,
+	host: Readonly<Record<string, string | undefined>>,
+): boolean {
+	const environment = options.environment ?? host
+	if (matchesCacheRelease(environment) || matchesCacheRelease(host)) return false
+	if (options.enabled !== undefined) return options.enabled
+	return environment[CACHE_ENVIRONMENT] === '1' && helper.split(sep).includes('node_modules')
+}
+
+/**
+ * Resolves the entries a cache scope keeps.
+ *
+ * @param options - The cache limit.
+ * @returns `limit`, or `CACHE_LIMIT` when it is absent.
+ * @throws Thrown when `limit` is not a positive integer.
+ * @example
+ * ```ts
+ * import { resolveCacheLimit } from '@orkestrel/test/server'
+ *
+ * resolveCacheLimit({ scope: 'lint', limit: 8 }) // 8
+ * ```
+ */
+export function resolveCacheLimit(options: CacheOptions): number {
+	const limit = options.limit ?? CACHE_LIMIT
+	if (!isInteger(limit) || limit < 1) {
+		throw new Error(`Cache limit must be a positive integer: ${String(limit)}`)
+	}
+	return limit
+}
+
+/**
+ * Resolves the directory a cache scope's entries live in.
+ *
+ * @param options - The cache scope and root.
+ * @returns `<root>/tmp/cache/<scope>`, absolute.
+ * @throws Thrown when `scope` is not one path segment.
+ * @example
+ * ```ts
+ * import { resolveCacheDirectory } from '@orkestrel/test/server'
+ *
+ * resolveCacheDirectory({ scope: 'lint', root: '/repo' }) // '/repo/tmp/cache/lint' on POSIX
+ * ```
+ */
+export function resolveCacheDirectory(options: CacheOptions): string {
+	const { scope } = options
+	if (
+		scope === '' ||
+		scope === '.' ||
+		scope === '..' ||
+		scope.includes('/') ||
+		scope.includes('\\')
+	) {
+		throw new Error(`Cache scope must be one path segment: ${JSON.stringify(scope)}`)
+	}
+	return join(resolve(options.root ?? process.cwd()), 'tmp', 'cache', scope)
+}
+
+/**
+ * Resolves the path of the entry one cache key names.
+ *
+ * @param options - The cache scope and root.
+ * @param key - The 64-character lowercase hexadecimal key.
+ * @returns `<root>/tmp/cache/<scope>/<key>.json`, absolute.
+ * @throws Thrown when `scope` is not one path segment or `key` is not 64 lowercase hexadecimal
+ * characters.
+ * @example
+ * ```ts
+ * import { resolveCachePath } from '@orkestrel/test/server'
+ *
+ * resolveCachePath({ scope: 'lint', root: '/repo' }, 'a'.repeat(64)) // '/repo/tmp/cache/lint/aaaa…aaaa.json' on POSIX
+ * ```
+ */
+export function resolveCachePath(options: CacheOptions, key: string): string {
+	const directory = resolveCacheDirectory(options)
+	if (!/^[0-9a-f]{64}$/u.test(key)) {
+		throw new Error(`Cache key must be 64 lowercase hexadecimal characters: ${JSON.stringify(key)}`)
+	}
+	return join(directory, `${key}.json`)
+}
+
+/**
+ * Collects the module files of this package a cache key reads, from the cache helper's path.
+ *
+ * @param helper - The path of the module the cache helpers load from.
+ * @returns The sorted file paths, or `undefined` when a source-layout `tla` directory cannot be listed.
+ * @remarks In the source layout (a `.ts` helper) the files are the helper, its sibling
+ * `constants.ts`, and every `.ts` file in `server/tla` and `core/tla`. In the built layout they are
+ * the server bundle and the core bundle it imports.
+ * @example
+ * ```ts
+ * import { collectCacheModules } from '@orkestrel/test/server'
+ *
+ * collectCacheModules('/repo/node_modules/@orkestrel/test/dist/src/server/index.js')
+ * // ['/repo/node_modules/@orkestrel/test/dist/src/server/index.js', '/repo/node_modules/@orkestrel/test/dist/src/core/index.js'] on POSIX
+ * ```
+ */
+export function collectCacheModules(helper: string): readonly string[] | undefined {
+	const extension = extname(helper)
+	const server = dirname(helper)
+	const faces = dirname(server)
+	if (extension !== '.ts') return Object.freeze([helper, join(faces, 'core', `index${extension}`)])
+	const listed = attempt(() =>
+		[join(server, 'tla'), join(faces, 'core', 'tla')].flatMap((directory) =>
+			readdirSync(directory)
+				.filter((name) => name.endsWith('.ts'))
+				.map((name) => join(directory, name)),
+		),
+	)
+	return listed.success
+		? Object.freeze([helper, join(server, 'constants.ts'), ...listed.value].toSorted())
+		: undefined
+}
+
+/**
+ * Resolves the directory of one installed package the way Node resolves it from a base directory.
+ *
+ * @param base - The directory the package resolves from; a relative path resolves from
+ * `process.cwd()`.
+ * @param name - The package name.
+ * @returns The first `node_modules/<name>` directory holding a `package.json`, or `undefined` when
+ * none does.
+ * @example
+ * ```ts
+ * import { resolveCachePackage } from '@orkestrel/test/server'
+ *
+ * resolveCachePackage('/repo', 'tla') // '/repo/node_modules/tla' on POSIX
+ * ```
+ */
+export function resolveCachePackage(base: string, name: string): string | undefined {
+	return (createRequire(join(resolve(base), 'package.json')).resolve.paths(name) ?? [])
+		.map((path) => join(path, name))
+		.find((path) => existsSync(join(path, 'package.json')))
+}
+
+/**
+ * Reads the `package.json` record of one package directory.
+ *
+ * @param directory - The package directory.
+ * @returns The parsed record, or `undefined` when the file cannot be read or is not a JSON object.
+ * @example
+ * ```ts
+ * import { readCacheManifest } from '@orkestrel/test/server'
+ *
+ * readCacheManifest('/repo/node_modules/tla')?.['version'] // '0.0.22'
+ * ```
+ */
+export function readCacheManifest(
+	directory: string,
+): Readonly<Record<string, unknown>> | undefined {
+	const parsed = attempt((): unknown =>
+		JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')),
+	)
+	return parsed.success && isRecord(parsed.value) ? parsed.value : undefined
+}
+
+/**
+ * Lists every regular file below one directory, skipping `node_modules` directories.
+ *
+ * @param directory - The directory to list.
+ * @returns The files sorted by `/`-joined relative path, or `undefined` when any entry is neither
+ * a regular file nor a directory, a listing or stat fails, or the files and directories listed
+ * exceed `CACHE_FILE_LIMIT`.
+ * @remarks Listing stops at the first entry past `CACHE_FILE_LIMIT`, so an oversized tree is never
+ * listed in full. A symbolic link counts as neither a file nor a directory.
+ * @example
+ * ```ts
+ * import { listCacheFiles } from '@orkestrel/test/server'
+ *
+ * listCacheFiles('/repo/node_modules/tla')?.length // the file count of the installed engine
+ * ```
+ */
+export function listCacheFiles(directory: string): readonly CacheFile[] | undefined {
+	const listed = attempt((): readonly CacheFile[] | undefined => {
+		const pending = ['']
+		const visited: string[] = []
+		const files: CacheFile[] = []
+		while (pending.length > 0) {
+			const folder = pending.pop() ?? ''
+			const handle = opendirSync(join(directory, folder))
+			try {
+				for (;;) {
+					const entry = handle.readSync()
+					if (entry === null) break
+					if (entry.isDirectory() && entry.name === 'node_modules') continue
+					const path = folder === '' ? entry.name : `${folder}/${entry.name}`
+					if (files.length + visited.length >= CACHE_FILE_LIMIT) return undefined
+					if (entry.isDirectory()) {
+						visited.push(path)
+						pending.push(path)
+						continue
+					}
+					if (!entry.isFile()) return undefined
+					const status = lstatSync(join(directory, path))
+					if (!status.isFile()) return undefined
+					files.push(Object.freeze({ path, size: status.size, mtime: status.mtimeMs }))
+				}
+			} finally {
+				handle.closeSync()
+			}
+		}
+		return Object.freeze(files.toSorted((left, right) => (left.path < right.path ? -1 : 1)))
+	})
+	return listed.success ? listed.value : undefined
+}
+
+/**
+ * Reads the `integrity` npm's hidden lockfiles list for installed packages, by real path.
+ *
+ * @param root - The workspace directory whose `node_modules/.package-lock.json` is read first; a
+ * relative path resolves from `process.cwd()`.
+ * @param paths - The real paths of the installed packages to look up.
+ * @returns The listed integrity of each path found, keyed by that path; a path no readable lockfile
+ * lists is absent.
+ * @remarks Beside `root`'s lockfile, the lockfile of every `node_modules` directory enclosing a path
+ * is read, so a workspace member whose packages sit in the workspace root's `node_modules`, or a
+ * `node_modules` reached through a symbolic link, keeps its listed integrity. Each lockfile entry
+ * maps through `realpathSync`, falling back to its joined path when it does not resolve; the first
+ * lockfile that lists a path wins.
+ * @example
+ * ```ts
+ * import { readCacheIntegrity } from '@orkestrel/test/server'
+ *
+ * readCacheIntegrity('/repo', ['/repo/node_modules/tla'])['/repo/node_modules/tla'] // 'sha512-…'
+ * ```
+ */
+export function readCacheIntegrity(
+	root: string,
+	paths: readonly string[],
+): Readonly<Record<string, string>> {
+	const folders = new Set([
+		join(resolve(root), 'node_modules'),
+		...paths.flatMap((path) => {
+			const parts = path.split(sep)
+			return parts.flatMap((part, index) =>
+				part === 'node_modules' ? [parts.slice(0, index + 1).join(sep)] : [],
+			)
+		}),
+	])
+	const listed = new Map<string, string>()
+	for (const folder of folders) {
+		const parsed = attempt((): unknown =>
+			JSON.parse(readFileSync(join(folder, '.package-lock.json'), 'utf8')),
+		)
+		const lock = parsed.success ? parsed.value : undefined
+		const packages = isRecord(lock) ? lock['packages'] : undefined
+		for (const [key, entry] of Object.entries(isRecord(packages) ? packages : {})) {
+			const integrity = isRecord(entry) ? entry['integrity'] : undefined
+			if (!isString(integrity)) continue
+			const joined = key.startsWith('node_modules/')
+				? join(folder, key.slice('node_modules/'.length))
+				: join(dirname(folder), key)
+			const real = attempt(() => realpathSync(joined))
+			const path = real.success ? real.value : joined
+			if (!listed.has(path)) listed.set(path, integrity)
+		}
+	}
+	return Object.freeze(
+		Object.fromEntries(
+			paths.flatMap((path) => {
+				const integrity = listed.get(path)
+				return integrity === undefined ? [] : [[path, integrity]]
+			}),
+		),
+	)
+}
+
+/**
+ * Reads every installed package one package directory's `dependencies` reach, transitively.
+ *
+ * @param directory - The real path of the package whose `dependencies` the walk starts from.
+ * @param root - The workspace directory whose hidden lockfile `readCacheIntegrity` reads first.
+ * @returns The reached packages sorted by name and version, or `undefined` when a manifest, a
+ * dependency, or a version cannot be read, or the walk reaches more than `CACHE_PACKAGE_LIMIT`
+ * packages.
+ * @remarks Each dependency resolves from the real path of the package that declares it, so a
+ * linked or nested install keys the copy Node loads. A package reached twice joins once, so a
+ * dependency cycle ends.
+ * @example
+ * ```ts
+ * import { readCacheDependencies } from '@orkestrel/test/server'
+ *
+ * readCacheDependencies('/repo/node_modules/tla', '/repo')
+ * // [{ name: '@typescript/old', version: '6.0.3', integrity: 'sha512-…' }, { name: '@typescript/typescript6', … }]
+ * ```
+ */
+export function readCacheDependencies(
+	directory: string,
+	root: string,
+): readonly CachePackage[] | undefined {
+	const manifest = readCacheManifest(directory)
+	if (manifest === undefined) return undefined
+	const declared = manifest['dependencies']
+	const pending = Object.keys(isRecord(declared) ? declared : {}).map((name) => ({
+		base: directory,
+		name,
+	}))
+	const visited = new Set<string>()
+	const found: Array<{ name: string; version: string; path: string }> = []
+	while (pending.length > 0) {
+		const next = pending.pop()
+		if (next === undefined) break
+		const location = resolveCachePackage(next.base, next.name)
+		if (location === undefined) return undefined
+		const real = attempt(() => realpathSync(location))
+		if (!real.success) return undefined
+		if (visited.has(real.value)) continue
+		visited.add(real.value)
+		if (visited.size > CACHE_PACKAGE_LIMIT) return undefined
+		const read = readCacheManifest(real.value)
+		const version = read?.['version']
+		if (read === undefined || !isString(version)) return undefined
+		found.push({ name: next.name, version, path: real.value })
+		const nested = read['dependencies']
+		for (const name of Object.keys(isRecord(nested) ? nested : {})) {
+			pending.push({ base: real.value, name })
+		}
+	}
+	const integrity = readCacheIntegrity(
+		root,
+		found.map((entry) => entry.path),
+	)
+	const packages = found.map((entry): CachePackage => {
+		const listed = integrity[entry.path]
+		return Object.freeze({
+			name: entry.name,
+			version: entry.version,
+			...(listed === undefined ? {} : { integrity: listed }),
+		})
+	})
+	return Object.freeze(
+		packages.toSorted((left, right) =>
+			left.name === right.name
+				? left.version.localeCompare(right.version, 'en')
+				: left.name.localeCompare(right.name, 'en'),
+		),
+	)
+}
+
+/**
+ * Reads the identity of one installed tool package, resolved from a workspace root.
+ *
+ * @param root - The workspace directory the package resolves from; a relative path resolves from
+ * `process.cwd()`.
+ * @param name - The package name.
+ * @returns The package version, lockfile integrity, transitive dependencies, and files, or
+ * `undefined` when the package, its version, a reached dependency, or its file listing cannot be
+ * read.
+ * @remarks The package directory resolves to its real path before `listCacheFiles` lists it and
+ * `readCacheDependencies` walks it. Files join by path, size, and modification time, never by
+ * content.
+ * @example
+ * ```ts
+ * import { readCacheTool } from '@orkestrel/test/server'
+ *
+ * readCacheTool(process.cwd(), 'tla')?.version // '0.0.22'
+ * ```
+ */
+export function readCacheTool(root: string, name: string): CacheTool | undefined {
+	const location = resolveCachePackage(root, name)
+	if (location === undefined) return undefined
+	const real = attempt(() => realpathSync(location))
+	if (!real.success) return undefined
+	const directory = real.value
+	const manifest = readCacheManifest(directory)
+	if (manifest === undefined) return undefined
+	const version = manifest['version']
+	if (!isString(version)) return undefined
+	const dependencies = readCacheDependencies(directory, root)
+	if (dependencies === undefined) return undefined
+	const files = listCacheFiles(directory)
+	if (files === undefined) return undefined
+	const listed = readCacheIntegrity(root, [directory])[directory]
+	return Object.freeze({
+		name,
+		version,
+		...(listed === undefined ? {} : { integrity: listed }),
+		dependencies,
+		files,
+	})
+}
+
+/**
+ * Reads every input one cache key digests.
+ *
+ * @param options - The cache scope, tools, variables, and root.
+ * @param parts - The caller's inputs the entry depends on, in order.
+ * @param helper - The path of the module the cache helpers load from.
+ * @param host - The process environment the named variables are read from.
+ * @returns The identity, or `undefined` when a module file, this package's `package.json` or
+ * built-layout version, a dependency it reaches, or a tool cannot be read.
+ * @throws Thrown when the host refuses an operation outside the guarded reads.
+ * @remarks This package's root is the directory holding `src/server` in the source layout and
+ * `dist/src/server` in the built layout; its real path's `package.json` supplies `version` in the
+ * built layout and the `dependencies` `readCacheDependencies` walks in both. `readCacheIntegrity`
+ * supplies every integrity from `root`'s hidden lockfile and the lockfile enclosing each package.
+ * @example
+ * ```ts
+ * import { readCacheIdentity } from '@orkestrel/test/server'
+ *
+ * readCacheIdentity({ scope: 'lint' }, ['const value = 1\n'], '/repo/src/server/helpers.ts', process.env)?.node // process.version
+ * ```
+ */
+export function readCacheIdentity(
+	options: CacheOptions,
+	parts: readonly string[],
+	helper: string,
+	host: Readonly<Record<string, string | undefined>>,
+): CacheIdentity | undefined {
+	const paths = collectCacheModules(helper)
+	if (paths === undefined) return undefined
+	const modules = attempt(() =>
+		paths.map((path): CacheModule => {
+			const real = realpathSync(path)
+			return Object.freeze({
+				path: real,
+				digest: createHash('sha256').update(readFileSync(real)).digest('hex'),
+			})
+		}),
+	)
+	if (!modules.success) return undefined
+	const built = extname(helper) !== '.ts'
+	const faces = dirname(dirname(helper))
+	const located = attempt(() => realpathSync(built ? dirname(dirname(faces)) : dirname(faces)))
+	if (!located.success) return undefined
+	const manifest = readCacheManifest(located.value)
+	if (manifest === undefined) return undefined
+	const own = built ? manifest['version'] : undefined
+	if (built && !isString(own)) return undefined
+	const root = resolve(options.root ?? process.cwd())
+	const dependencies = readCacheDependencies(located.value, root)
+	if (dependencies === undefined) return undefined
+	const names = [...new Set(options.tools ?? [])]
+	const tools = names.flatMap((name) => {
+		const tool = readCacheTool(root, name)
+		return tool === undefined ? [] : [tool]
+	})
+	if (tools.length !== names.length) return undefined
+	const variables = Object.fromEntries(
+		[...new Set(options.variables ?? [])].toSorted().map((name) => [name, host[name]]),
+	)
+	return Object.freeze({
+		scope: options.scope,
+		node: process.version,
+		...(isString(own) ? { version: own } : {}),
+		platform: process.platform,
+		arch: process.arch,
+		dependencies,
+		tools: Object.freeze(tools),
+		modules: Object.freeze(
+			modules.value.toSorted((left, right) => left.path.localeCompare(right.path, 'en')),
+		),
+		variables: Object.freeze(variables),
+		parts: Object.freeze([...parts]),
+	})
+}
+
+/**
+ * Computes the lowercase hexadecimal SHA-256 digest of one cache identity.
+ *
+ * @param identity - Every input the key digests.
+ * @returns The 64-character key.
+ * @remarks An unset variable and an empty one digest differently, and so do an unlisted integrity
+ * and a listed one.
+ * @example
+ * ```ts
+ * import { computeCacheDigest } from '@orkestrel/test/server'
+ *
+ * computeCacheDigest({ scope: 'lint', node: 'v22.18.0', platform: 'linux', arch: 'x64', dependencies: [], tools: [], modules: [], variables: {}, parts: [] }) // a 64-character hex key
+ * ```
+ */
+export function computeCacheDigest(identity: CacheIdentity): string {
+	const text = JSON.stringify([
+		identity.scope,
+		identity.node,
+		identity.version,
+		identity.platform,
+		identity.arch,
+		identity.dependencies.map((entry) => [entry.name, entry.version, entry.integrity]),
+		identity.tools.map((tool) => [
+			tool.name,
+			tool.version,
+			tool.integrity,
+			tool.dependencies.map((entry) => [entry.name, entry.version, entry.integrity]),
+			tool.files.map((file) => [file.path, file.size, file.mtime]),
+		]),
+		identity.modules.map((entry) => [entry.path, entry.digest]),
+		Object.keys(identity.variables)
+			.toSorted()
+			.map((name) => [name, identity.variables[name]]),
+		identity.parts,
+	])
+	return createHash('sha256').update(text).digest('hex')
+}
+
+/**
+ * Computes the key one cache entry is stored under, or returns nothing when the cache is off for this call.
+ *
+ * @param options - The cache scope, tools, variables, root, switch, and environment.
+ * @param parts - The caller's inputs the entry depends on, in order.
+ * @returns The lowercase hexadecimal SHA-256 key, or `undefined` when `resolveCacheEnabled` refuses
+ * the cache or `readCacheIdentity` cannot read or throws while reading the identity.
+ * @throws Thrown when `scope` is not one path segment.
+ * @remarks The key digests `readCacheIdentity` for this module's own path, and `process.env`
+ * supplies the release lifecycle check and the named variables. Compute the key once per call and
+ * pass it to `readCache` and `writeCache`.
+ * @example
+ * ```ts
+ * import { computeCacheKey } from '@orkestrel/test/server'
+ *
+ * computeCacheKey({ scope: 'lint', enabled: true, environment: {} }, ['const value = 1\n']) // a 64-character hex key
+ * computeCacheKey({ scope: 'lint', environment: {} }, ['const value = 1\n']) // undefined
+ * ```
+ */
+export function computeCacheKey(
+	options: CacheOptions,
+	parts: readonly string[],
+): string | undefined {
+	resolveCacheDirectory(options)
+	const helper = fileURLToPath(import.meta.url)
+	if (!resolveCacheEnabled(options, helper, process.env)) return undefined
+	const identity = attempt(() => readCacheIdentity(options, parts, helper, process.env))
+	return identity.success && identity.value !== undefined
+		? computeCacheDigest(identity.value)
+		: undefined
+}
+
+/**
+ * Reads the text stored under one cache key, or returns nothing on a miss.
+ *
+ * @param options - The cache scope and root.
+ * @param key - The key `computeCacheKey` returned.
+ * @returns The stored text, or `undefined` when the entry is not a regular file of at most
+ * `CACHE_ENTRY_LIMIT` bytes or cannot be read.
+ * @throws Thrown when `scope` is not one path segment or `key` is not 64 lowercase hexadecimal
+ * characters.
+ * @remarks The entry opens with `O_NOFOLLOW` and `O_NONBLOCK` where the platform defines them, and
+ * the open descriptor's `fstat` gates the read, so a directory, a FIFO, or an oversized file named
+ * `<key>.json` is a miss and never blocks. A symbolic link named `<key>.json` is a miss on a
+ * platform that defines `O_NOFOLLOW`; a platform without it, such as Windows, follows the link and
+ * reads a regular file behind it. The caller validates the text and treats a malformed entry as a
+ * miss.
+ * @example
+ * ```ts
+ * import { computeCacheKey, readCache } from '@orkestrel/test/server'
+ *
+ * const options = { scope: 'lint', enabled: true, environment: {} }
+ * const key = computeCacheKey(options, ['const value = 1\n'])
+ * if (key !== undefined) readCache(options, key) // the stored text, or undefined on a miss
+ * ```
+ */
+export function readCache(options: CacheOptions, key: string): string | undefined {
+	const path = resolveCachePath(options, key)
+	const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+	const opened = attempt(() => openSync(path, flags))
+	if (!opened.success) return undefined
+	try {
+		const status = attempt(() => fstatSync(opened.value))
+		if (!status.success || !status.value.isFile() || status.value.size > CACHE_ENTRY_LIMIT) {
+			return undefined
+		}
+		const buffer = Buffer.alloc(status.value.size)
+		const count = attempt(() => readSync(opened.value, buffer, 0, buffer.length, 0))
+		return count.success ? buffer.toString('utf8', 0, count.value) : undefined
+	} finally {
+		attempt(() => closeSync(opened.value))
+	}
+}
+
+/**
+ * Writes the text for one cache key, then removes the oldest entries past the scope's limit.
+ *
+ * @param options - The cache scope, root, and limit.
+ * @param key - The key `computeCacheKey` returned.
+ * @param text - The text to store.
+ * @throws Thrown when `scope` is not one path segment, `key` is not 64 lowercase hexadecimal
+ * characters, `limit` is not a positive integer, or the host refuses the write.
+ * @remarks The entry is written to a temporary `<key>.json.<pid>.<uuid>.tmp` file, then renamed into
+ * place, so a reader never sees a partial entry and concurrent writers of one key leave one whole
+ * file. The write has no `fsync` before the rename, so after a crash an entry can be empty or
+ * partial, and the caller's validation turns it into a miss. A failed write or rename removes its
+ * temporary file before rethrowing. Afterwards the write
+ * removes such temporary files older than `CACHE_STALE_MS` and the oldest
+ * `<key>.json` entries past the limit, touching only regular files of those two name forms and
+ * skipping any it cannot read or remove.
+ * @example
+ * ```ts
+ * import { mkdtempSync } from 'node:fs'
+ * import { tmpdir } from 'node:os'
+ * import { join } from 'node:path'
+ * import { readCache, writeCache } from '@orkestrel/test/server'
+ *
+ * const options = { scope: 'lint', root: mkdtempSync(join(tmpdir(), 'cache-')) }
+ * const key = 'a'.repeat(64)
+ * writeCache(options, key, '{"findings":[]}')
+ * readCache(options, key) // '{"findings":[]}'
+ * ```
+ */
+export function writeCache(options: CacheOptions, key: string, text: string): void {
+	const limit = resolveCacheLimit(options)
+	const target = resolveCachePath(options, key)
+	const directory = dirname(target)
+	const name = `${key}.json`
+	mkdirSync(directory, { recursive: true })
+	const temporary = join(directory, `${name}.${process.pid}.${randomUUID()}.tmp`)
+	try {
+		writeFileSync(temporary, text)
+		renameSync(temporary, target)
+	} catch (error) {
+		attempt(() => rmSync(temporary, { force: true }))
+		throw error
+	}
+	const listing = attempt(() => readdirSync(directory, { withFileTypes: true }))
+	if (!listing.success) return
+	const now = Date.now()
+	const ages = listing.value
+		.filter(
+			(entry) =>
+				entry.isFile() &&
+				entry.name !== name &&
+				(/^[0-9a-f]{64}\.json$/u.test(entry.name) ||
+					/^[0-9a-f]{64}\.json\.\d+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/u.test(
+						entry.name,
+					)),
+		)
+		.flatMap((entry) => {
+			const status = attempt(() => statSync(join(directory, entry.name)))
+			return status.success ? [{ name: entry.name, time: status.value.mtimeMs }] : []
+		})
+	const stale = ages.filter(
+		(entry) => entry.name.endsWith('.tmp') && now - entry.time > CACHE_STALE_MS,
+	)
+	const entries = ages.filter((entry) => entry.name.endsWith('.json'))
+	const excess = entries
+		.toSorted((left, right) => left.time - right.time)
+		.slice(0, Math.max(0, entries.length + 1 - limit))
+	for (const entry of [...stale, ...excess]) {
+		attempt(() => rmSync(join(directory, entry.name), { force: true }))
+	}
 }

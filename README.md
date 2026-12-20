@@ -116,8 +116,8 @@ Object.keys(sources)
 //  'src/core/tla/types.ts', 'src/core/types.ts', 'src/core/validators.ts', 'src/server/Loopback.ts', 'src/server/constants.ts',
 //  'src/server/factories.ts', 'src/server/helpers.ts', 'src/server/index.ts', 'src/server/matrices/helpers.ts',
 //  'src/server/matrices/index.ts', 'src/server/plugins.ts', 'src/server/reporters/ProgressNarrator.ts',
-//  'src/server/reporters/ProgressReporter.ts', 'src/server/tla/helpers.ts', 'src/server/tla/index.ts', 'src/server/types.ts',
-//  'src/server/validators.ts']
+//  'src/server/reporters/ProgressReporter.ts', 'src/server/tla/helpers.ts', 'src/server/tla/index.ts', 'src/server/tla/types.ts',
+//  'src/server/types.ts', 'src/server/validators.ts']
 
 // The keys are paths; the values are the file contents.
 sources['src/core/index.ts']

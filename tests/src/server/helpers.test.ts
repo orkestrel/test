@@ -23,12 +23,14 @@ import type {
 	ProgressRun,
 	ProgressSpan,
 	ProgressSpanEvent,
+	CacheIdentity,
 } from '@src/server'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { Worker } from 'node:worker_threads'
 import {
 	chmodSync,
+	constants,
 	existsSync,
 	linkSync,
 	lstatSync,
@@ -36,9 +38,11 @@ import {
 	mkdtempSync,
 	readFileSync,
 	readdirSync,
+	realpathSync,
 	rmSync,
 	statSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from 'node:fs'
 import { createServer as createHTTPServer } from 'node:http'
@@ -62,6 +66,7 @@ import {
 	chooseFiles,
 	compareProgressSpans,
 	computeHostBusy,
+	computeCacheKey,
 	computeProgress,
 	computeProgressDrift,
 	computeProgressRun,
@@ -119,11 +124,36 @@ import {
 	supportsMode,
 	terminateChild,
 	terminatePid,
+	collectCacheModules,
+	computeCacheDigest,
+	listCacheFiles,
+	matchesCacheRelease,
+	readCache,
+	readCacheDependencies,
+	readCacheIdentity,
+	readCacheIntegrity,
+	readCacheManifest,
+	readCacheTool,
+	resolveCacheDirectory,
+	resolveCacheEnabled,
+	resolveCacheLimit,
+	resolveCachePackage,
+	resolveCachePath,
+	CACHE_ENTRY_LIMIT,
+	CACHE_ENVIRONMENT,
+	CACHE_FILE_LIMIT,
+	CACHE_LIFECYCLES,
+	CACHE_LIMIT,
+	CACHE_PACKAGE_LIMIT,
+	CACHE_STALE_MS,
 	waitForSocketClose,
+	writeCache,
 } from '@src/server'
-import { describe, expect, it } from 'vitest'
+import type { Browser } from 'playwright'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
 	createChooserFixture,
+	launchChooserBrowser,
 	DIRECTORY_LINKS,
 	FILE_LINKS,
 	FOREIGN_ROOT_PATHS,
@@ -234,6 +264,22 @@ describe('readCapture', () => {
 // raced the assertions that read the hold — whether it was still alive when the un-retried baseline
 // ran was a coin toss — so every following hold is bounded by the parent rather than by a clock.
 const HOLD_CWD = "process.stdout.write('ready\\n'); setTimeout(() => {}, 1e9)"
+
+// The worker stats the entry path on its own thread while the parent writes synchronously, and reports
+// every size it saw. The deadline only bounds a writer that throws before the entry appears.
+const CACHE_READER_SOURCE = [
+	"const { parentPort, workerData } = require('node:worker_threads')",
+	"const { statSync } = require('node:fs')",
+	'const seen = new Set()',
+	'const deadline = Date.now() + 60000',
+	"parentPort.postMessage('ready')",
+	'while (Date.now() < deadline) {',
+	'	const stats = statSync(workerData.target, { throwIfNoEntry: false })',
+	'	if (stats !== undefined) seen.add(stats.size)',
+	'	if (stats !== undefined && stats.size === workerData.size) break',
+	'}',
+	'parentPort.postMessage([...seen])',
+].join('\n')
 
 // Removing a directory entry needs write permission on its parent, and two different hosts decline
 // to enforce that: Windows ignores the bit, and a POSIX uid of 0 is exempt from the check the bit
@@ -1823,8 +1869,18 @@ describe('host capability probes', () => {
 })
 
 describe('chooseFiles', () => {
+	const held: Browser[] = []
+
+	beforeAll(async () => {
+		held.push(await launchChooserBrowser())
+	})
+
+	afterAll(async () => {
+		for (const browser of held) await browser.close()
+	})
+
 	it('observes a real chooser on each selection and removes its observers', async () => {
-		const fixture = await createChooserFixture()
+		const fixture = await createChooserFixture(requireValue(held[0], 'Missing shared browser'))
 		try {
 			const choosers = createRecorder()
 			fixture.page.on('filechooser', choosers.handler)
@@ -1840,12 +1896,12 @@ describe('chooseFiles', () => {
 			}
 			expect(choosers.count).toBe(2)
 		} finally {
-			await fixture.browser.close()
+			await fixture.page.close()
 		}
 	})
 
 	it('releases observers after a missing chooser, a wrong chooser, and a blocked native click', async () => {
-		const fixture = await createChooserFixture()
+		const fixture = await createChooserFixture(requireValue(held[0], 'Missing shared browser'))
 		try {
 			const input = fixture.iframe.getByLabel('Attachments')
 			const listeners = readChooserListeners(fixture.page, 'filechooser')
@@ -1882,12 +1938,12 @@ describe('chooseFiles', () => {
 			expect(readChooserListeners(fixture.page, 'filechooser')).toBe(listeners)
 			expect(readChooserListeners(fixture.page, 'close')).toBe(closeListeners)
 		} finally {
-			await fixture.browser.close()
+			await fixture.page.close()
 		}
 	})
 
 	it('releases pending observers when the page is destroyed', async () => {
-		const fixture = await createChooserFixture()
+		const fixture = await createChooserFixture(requireValue(held[0], 'Missing shared browser'))
 		try {
 			const input = fixture.iframe.getByLabel('Attachments')
 			const listeners = readChooserListeners(fixture.page, 'filechooser')
@@ -1910,12 +1966,12 @@ describe('chooseFiles', () => {
 			})
 			expect(readChooserListeners(fixture.page, 'filechooser')).toBe(listeners)
 		} finally {
-			await fixture.browser.close()
+			await fixture.page.close()
 		}
 	})
 
 	it('refuses invalid bytes and an unbounded provider wait before activation', async () => {
-		const fixture = await createChooserFixture()
+		const fixture = await createChooserFixture(requireValue(held[0], 'Missing shared browser'))
 		try {
 			const events = createRecorder()
 			fixture.page.on('filechooser', events.handler)
@@ -1934,7 +1990,7 @@ describe('chooseFiles', () => {
 			expect(events.count).toBe(0)
 			expect(fixture.page.isClosed()).toBe(false)
 		} finally {
-			await fixture.browser.close()
+			await fixture.page.close()
 		}
 	})
 })
@@ -3884,5 +3940,1577 @@ describe('computeHostBusy', () => {
 		alignLoopClock()
 		const share = computeHostBusy(before, readHostLoad())
 		expect(Number.isNaN(share) || (share >= 0 && share <= 1)).toBe(true)
+	})
+})
+
+describe('computeCacheKey', () => {
+	it('returns one stable hex key that changes with the parts, their boundaries, and the scope', () => {
+		const scratch = createScratch()
+		try {
+			const options = { scope: 'lint', root: scratch.path, enabled: true, environment: {} }
+			const key = computeCacheKey(options, ['const value = 1\n'])
+			expect(key).toMatch(/^[0-9a-f]{64}$/u)
+			expect(computeCacheKey(options, ['const value = 1\n'])).toBe(key)
+			expect(computeCacheKey(options, ['const value = 2\n'])).not.toBe(key)
+			expect(computeCacheKey(options, ['const value', ' = 1\n'])).not.toBe(key)
+			expect(computeCacheKey({ ...options, scope: 'format' }, ['const value = 1\n'])).not.toBe(key)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('returns undefined outside node_modules unless enabled is true, and always under enabled: false', () => {
+		const scratch = createScratch()
+		try {
+			const base = { scope: 'lint', root: scratch.path }
+			expect(CACHE_ENVIRONMENT).toBe('ORKESTREL_TEST_CACHE')
+			expect(
+				computeCacheKey({ ...base, environment: { ORKESTREL_TEST_CACHE: '1' } }, ['spec']),
+			).toBeUndefined()
+			expect(computeCacheKey({ ...base, environment: {} }, ['spec'])).toBeUndefined()
+			expect(
+				computeCacheKey({ ...base, enabled: false, environment: { ORKESTREL_TEST_CACHE: '1' } }, [
+					'spec',
+				]),
+			).toBeUndefined()
+			expect(computeCacheKey({ ...base, enabled: true, environment: {} }, ['spec'])).toMatch(
+				/^[0-9a-f]{64}$/u,
+			)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it.each(['prepublishOnly', 'prepack', 'prepare', 'publish'])(
+		'returns no key under the %s lifecycle even with enabled set',
+		(lifecycle) => {
+			const scratch = createScratch()
+			try {
+				const base = { scope: 'lint', root: scratch.path, enabled: true }
+				const environment = { npm_lifecycle_event: lifecycle, [CACHE_ENVIRONMENT]: '1' }
+				expect(computeCacheKey({ ...base, environment }, ['spec'])).toBeUndefined()
+				expect(
+					computeCacheKey({ ...base, environment: { npm_lifecycle_event: 'test' } }, ['spec']),
+				).toBe(computeCacheKey({ ...base, environment: {} }, ['spec']))
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it('resolves a relative root from the working directory', () => {
+		const scratch = createScratch({ parent: resolve('tmp'), prefix: 'cache-' })
+		try {
+			const options = { scope: 'lint', enabled: true, environment: {}, tools: ['tla'] }
+			const nearby = relative(process.cwd(), scratch.path)
+			expect(isAbsolute(nearby)).toBe(false)
+			expect(computeCacheKey({ ...options, root: nearby }, ['spec'])).toBe(
+				computeCacheKey({ ...options, root: scratch.path }, ['spec']),
+			)
+			expect(computeCacheKey({ ...options, root: nearby }, ['spec'])).toMatch(/^[0-9a-f]{64}$/u)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('misses after a tool file time, size, or version changes, and returns undefined for an unresolvable tool', () => {
+		const scratch = createScratch({
+			files: {
+				'node_modules/fixturetool/package.json': JSON.stringify({
+					name: 'fixturetool',
+					version: '1.0.0',
+					main: 'index.js',
+				}),
+				'node_modules/fixturetool/index.js': 'module.exports = 1\n',
+			},
+		})
+		try {
+			const options = {
+				scope: 'lint',
+				root: scratch.path,
+				enabled: true,
+				environment: {},
+				tools: ['fixturetool'],
+			}
+			const first = requireValue(computeCacheKey(options, ['spec']))
+			expect(first).toMatch(/^[0-9a-f]{64}$/u)
+			expect(computeCacheKey({ ...options, tools: [] }, ['spec'])).not.toBe(first)
+			writeCache(options, first, 'stored')
+			expect(readCache(options, first)).toBe('stored')
+
+			const moment = new Date('2001-01-01T00:00:00Z')
+			utimesSync(join(scratch.path, 'node_modules/fixturetool/index.js'), moment, moment)
+			const moved = requireValue(computeCacheKey(options, ['spec']))
+			expect(moved).toMatch(/^[0-9a-f]{64}$/u)
+			expect(moved).not.toBe(first)
+			expect(readCache(options, moved)).toBeUndefined()
+
+			scratch.write('node_modules/fixturetool/index.js', 'module.exports = 22\n')
+			utimesSync(join(scratch.path, 'node_modules/fixturetool/index.js'), moment, moment)
+			const grown = requireValue(computeCacheKey(options, ['spec']))
+			expect(grown).not.toBe(moved)
+
+			scratch.write(
+				'node_modules/fixturetool/package.json',
+				JSON.stringify({ name: 'fixturetool', version: '1.0.1', main: 'index.js' }),
+			)
+			expect(computeCacheKey(options, ['spec'])).not.toBe(grown)
+			expect(computeCacheKey({ ...options, tools: ['absenttool'] }, ['spec'])).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it.each(['', '.', '..', 'a/b', 'a\\b'])('throws for the scope %j', (scope) => {
+		expect(() => computeCacheKey({ scope, enabled: true, environment: {} }, [])).toThrow(
+			'one path segment',
+		)
+	})
+})
+
+describe('readCache', () => {
+	it('returns the stored text for its key and undefined for any other key', () => {
+		const scratch = createScratch()
+		try {
+			const options = { scope: 'lint', root: scratch.path }
+			expect(readCache(options, 'a'.repeat(64))).toBeUndefined()
+			writeCache(options, 'a'.repeat(64), '{"findings":[]}')
+			expect(readCache(options, 'a'.repeat(64))).toBe('{"findings":[]}')
+			expect(readCache(options, 'b'.repeat(64))).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it.each(['', 'A'.repeat(64), 'a'.repeat(63), `${'a'.repeat(61)}/..`])(
+		'throws for the key %j',
+		(key) => {
+			expect(() => readCache({ scope: 'lint' }, key)).toThrow('hexadecimal')
+		},
+	)
+})
+
+describe('readCache entry checks', () => {
+	it('misses a directory named for the key without reading it', () => {
+		const scratch = createScratch()
+		try {
+			const key = 'a'.repeat(64)
+			scratch.write(`tmp/cache/lint/${key}.json/inner.txt`, 'text')
+			expect(readCache({ scope: 'lint', root: scratch.path }, key)).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('misses a FIFO named for the key without blocking on it', (context) => {
+		const scratch = createScratch()
+		try {
+			const key = 'b'.repeat(64)
+			const path = join(scratch.ensure('tmp/cache/lint'), `${key}.json`)
+			const made = spawnSync('mkfifo', [path], { stdio: 'ignore' })
+			context.skip(made.status !== 0, 'mkfifo is unavailable on this host')
+			expect(readCache({ scope: 'lint', root: scratch.path }, key)).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	// A platform without `O_NOFOLLOW` follows the link, as the `readCache` contract states.
+	it.runIf(FILE_LINKS && constants.O_NOFOLLOW !== undefined)(
+		'misses a symbolic link named for the key that points at a stored entry',
+		() => {
+			const scratch = createScratch({ files: { 'outside.json': '{"findings":[]}' } })
+			try {
+				const options = { scope: 'lint', root: scratch.path }
+				const key = 'e'.repeat(64)
+				scratch.link(`tmp/cache/lint/${key}.json`, join(scratch.path, 'outside.json'))
+				expect(scratch.read(`tmp/cache/lint/${key}.json`)).toBe('{"findings":[]}')
+				expect(readCache(options, key)).toBeUndefined()
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	// The FIFO case skips without `mkfifo`; this case is the second catcher of a dropped regular-file check.
+	it('misses a character device named for the key', (context) => {
+		const scratch = createScratch()
+		try {
+			const key = 'f'.repeat(64)
+			const path = join(scratch.ensure('tmp/cache/lint'), `${key}.json`)
+			const made = spawnSync('mknod', [path, 'c', '1', '3'], { stdio: 'ignore' })
+			context.skip(made.status !== 0, 'mknod cannot create a character device on this host')
+			expect(readCache({ scope: 'lint', root: scratch.path }, key)).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	// Other test files share this process's descriptor table, so the bound sits far below the
+	// growth one leaked descriptor per opening call would show.
+	it.runIf(process.platform === 'linux' && FILE_LINKS)(
+		'closes every descriptor it opens across hits, oversized misses, and link misses',
+		() => {
+			const scratch = createScratch({ files: { 'outside.json': '{}' } })
+			try {
+				const options = { scope: 'lint', root: scratch.path }
+				const regular = '1'.repeat(64)
+				const oversized = '2'.repeat(64)
+				const linked = '3'.repeat(64)
+				const rounds = 200
+				writeCache(options, regular, '{}')
+				writeCache(options, oversized, 'x'.repeat(CACHE_ENTRY_LIMIT + 1))
+				scratch.link(`tmp/cache/lint/${linked}.json`, join(scratch.path, 'outside.json'))
+				const before = readdirSync('/proc/self/fd').length
+				const results = Array.from({ length: rounds }, () => [
+					readCache(options, regular),
+					readCache(options, oversized),
+					readCache(options, linked),
+				])
+				const after = readdirSync('/proc/self/fd').length
+				expect(results.filter(([hit]) => hit === '{}')).toHaveLength(rounds)
+				expect(after - before).toBeLessThan(rounds / 4)
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it('misses an entry larger than CACHE_ENTRY_LIMIT and reads one at the limit', () => {
+		const scratch = createScratch()
+		try {
+			const options = { scope: 'lint', root: scratch.path }
+			writeCache(options, 'c'.repeat(64), 'x'.repeat(CACHE_ENTRY_LIMIT))
+			writeCache(options, 'd'.repeat(64), 'x'.repeat(CACHE_ENTRY_LIMIT + 1))
+			expect(readCache(options, 'c'.repeat(64))).toHaveLength(CACHE_ENTRY_LIMIT)
+			expect(readCache(options, 'd'.repeat(64))).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+})
+
+describe('resolveCachePath', () => {
+	it('returns the key entry inside the scope directory', () => {
+		expect(resolveCachePath({ scope: 'lint', root: join(sep, 'repo') }, 'c'.repeat(64))).toBe(
+			join(sep, 'repo', 'tmp', 'cache', 'lint', `${'c'.repeat(64)}.json`),
+		)
+	})
+})
+
+describe('writeCache', () => {
+	it.each(['', 'A'.repeat(64), `${'a'.repeat(61)}/..`])(
+		'throws for the key %j and writes nothing',
+		(key) => {
+			const scratch = createScratch()
+			try {
+				expect(() => writeCache({ scope: 'lint', root: scratch.path }, key, 'text')).toThrow(
+					'hexadecimal',
+				)
+				expect(scratch.has('tmp/cache')).toBe(false)
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it('removes the oldest entries past the limit and keeps the entry it wrote', () => {
+		const scratch = createScratch()
+		try {
+			const options = { scope: 'lint', root: scratch.path, limit: 2 }
+			const older = new Date('2001-01-01T00:00:00Z')
+			const newer = new Date('2002-01-01T00:00:00Z')
+			const first = '1'.repeat(64)
+			const second = '2'.repeat(64)
+			const third = '3'.repeat(64)
+			writeCache(options, second, 'two')
+			utimesSync(join(scratch.path, 'tmp/cache/lint', `${second}.json`), newer, newer)
+			writeCache(options, first, 'one')
+			utimesSync(join(scratch.path, 'tmp/cache/lint', `${first}.json`), older, older)
+			expect(scratch.names('tmp/cache/lint')).toHaveLength(2)
+			writeCache(options, third, 'three')
+			expect(scratch.names('tmp/cache/lint')).toStrictEqual(
+				[`${second}.json`, `${third}.json`].toSorted(),
+			)
+			expect(readCache(options, first)).toBeUndefined()
+			expect(readCache(options, second)).toBe('two')
+			expect(readCache(options, third)).toBe('three')
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('leaves one whole entry beside an in-flight temporary file of another writer', () => {
+		const scratch = createScratch()
+		try {
+			const options = { scope: 'lint', root: scratch.path }
+			const key = 'd'.repeat(64)
+			const foreign = `${key}.json.4242.00000000-0000-4000-8000-000000000000.tmp`
+			scratch.write(`tmp/cache/lint/${foreign}`, '{"findings":')
+			writeCache(options, key, '{"findings":[]}')
+			writeCache(options, key, '{"findings":[]}')
+			expect(scratch.names('tmp/cache/lint')).toStrictEqual([`${key}.json`, foreign].toSorted())
+			expect(JSON.parse(requireValue(readCache(options, key)))).toStrictEqual({ findings: [] })
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it.each([0, -1, 1.5, Number.NaN])('throws for the limit %s', (limit) => {
+		expect(() => writeCache({ scope: 'lint', limit }, 'e'.repeat(64), 'text')).toThrow(
+			'positive integer',
+		)
+	})
+
+	it('evicts only regular files of its own entry form and keeps foreign names and directories', () => {
+		const scratch = createScratch()
+		try {
+			const options = { scope: 'lint', root: scratch.path, limit: 1 }
+			const hex = 'a'.repeat(64)
+			const older = '1'.repeat(64)
+			const newer = '2'.repeat(64)
+			const moment = new Date('2001-01-01T00:00:00Z')
+			scratch.write('tmp/cache/lint/notes.json', '{}')
+			utimesSync(join(scratch.path, 'tmp/cache/lint/notes.json'), moment, moment)
+			scratch.ensure('tmp/cache/lint/x.json')
+			scratch.ensure(`tmp/cache/lint/${hex}.json`)
+			writeCache(options, older, 'old')
+			utimesSync(join(scratch.path, 'tmp/cache/lint', `${older}.json`), moment, moment)
+			writeCache(options, newer, 'new')
+			expect(scratch.names('tmp/cache/lint')).toStrictEqual(
+				[`${hex}.json`, `${newer}.json`, 'notes.json', 'x.json'].toSorted(),
+			)
+			expect(readCache(options, newer)).toBe('new')
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it.runIf(FILE_LINKS)(
+		'leaves a directory and a symbolic link named like an entry in place past the limit',
+		() => {
+			const scratch = createScratch({ files: { 'outside.json': 'kept' } })
+			try {
+				const options = { scope: 'lint', root: scratch.path, limit: 1 }
+				const folder = 'a'.repeat(64)
+				const linked = 'b'.repeat(64)
+				const moment = new Date('2001-01-01T00:00:00Z')
+				scratch.ensure(`tmp/cache/lint/${folder}.json`)
+				scratch.link(`tmp/cache/lint/${linked}.json`, join(scratch.path, 'outside.json'))
+				utimesSync(join(scratch.path, 'outside.json'), moment, moment)
+				utimesSync(join(scratch.path, 'tmp/cache/lint', `${folder}.json`), moment, moment)
+				writeCache(options, 'c'.repeat(64), 'new')
+				expect(scratch.names('tmp/cache/lint')).toStrictEqual(
+					[`${folder}.json`, `${linked}.json`, `${'c'.repeat(64)}.json`].toSorted(),
+				)
+				expect(scratch.read('outside.json')).toBe('kept')
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it('removes its own temporary files aged past CACHE_STALE_MS and keeps younger or foreign ones', () => {
+		const scratch = createScratch()
+		try {
+			const options = { scope: 'lint', root: scratch.path }
+			const key = 'f'.repeat(64)
+			const stale = `${key}.json.4242.00000000-0000-4000-8000-000000000001.tmp`
+			const young = `${key}.json.4243.00000000-0000-4000-8000-000000000002.tmp`
+			const foreign = 'notes.4244.tmp'
+			const other = `${key}.json.other.tmp`
+			const margin = 60_000
+			const past = new Date(Date.now() - CACHE_STALE_MS - margin)
+			const recent = new Date(Date.now() - CACHE_STALE_MS + margin)
+			scratch.write(`tmp/cache/lint/${stale}`, '{')
+			scratch.write(`tmp/cache/lint/${young}`, '{')
+			scratch.write(`tmp/cache/lint/${foreign}`, '{')
+			scratch.write(`tmp/cache/lint/${other}`, '{')
+			utimesSync(join(scratch.path, 'tmp/cache/lint', stale), past, past)
+			utimesSync(join(scratch.path, 'tmp/cache/lint', young), recent, recent)
+			utimesSync(join(scratch.path, 'tmp/cache/lint', foreign), past, past)
+			utimesSync(join(scratch.path, 'tmp/cache/lint', other), past, past)
+			writeCache(options, key, 'text')
+			expect(scratch.names('tmp/cache/lint')).toStrictEqual(
+				[`${key}.json`, young, foreign, other].toSorted(),
+			)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('removes its temporary file and rethrows when the rename fails', () => {
+		const scratch = createScratch()
+		try {
+			const key = 'e'.repeat(64)
+			scratch.write(`tmp/cache/lint/${key}.json/inner.txt`, 'occupied')
+			expect(() => writeCache({ scope: 'lint', root: scratch.path }, key, 'text')).toThrow(
+				/EISDIR|ENOTEMPTY|EEXIST|EPERM|EACCES/u,
+			)
+			expect(scratch.names('tmp/cache/lint')).toStrictEqual([`${key}.json`])
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	// Linux refuses a path of 4096 bytes or more, so the entry path fits while its temporary path does not.
+	it.runIf(process.platform === 'linux')(
+		'rethrows and leaves no file when the temporary write fails',
+		() => {
+			const scratch = createScratch()
+			try {
+				const key = 'a'.repeat(64)
+				const filler = 3995 - scratch.path.length - 1
+				const count = Math.floor((filler - 1) / 100)
+				const nested = `${`${'p'.repeat(99)}/`.repeat(count)}${'q'.repeat(filler - count * 100)}`
+				const root = join(scratch.path, nested)
+				expect(join(root, 'tmp/cache/lint', `${key}.json`).length).toBeLessThan(4096)
+				expect(() => writeCache({ scope: 'lint', root }, key, 'text')).toThrow(/ENAMETOOLONG/u)
+				expect(scratch.names(join(nested, 'tmp/cache/lint'))).toStrictEqual([])
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	// A second, probabilistic proof of the rename: a direct write would usually, not always, show
+	// the polling reader a partial size.
+	it('never shows a polling reader a partial entry while a large entry is written', async () => {
+		const scratch = createScratch()
+		try {
+			const options = { scope: 'lint', root: scratch.path }
+			const key = '9'.repeat(64)
+			const text = 'x'.repeat(32 * 1024 * 1024)
+			const target = join(scratch.path, 'tmp/cache/lint', `${key}.json`)
+			const worker = new Worker(CACHE_READER_SOURCE, {
+				eval: true,
+				workerData: { target, size: text.length },
+			})
+			const exited = once(worker, 'exit')
+			expect(await once(worker, 'message')).toStrictEqual(['ready'])
+			const sizes = once(worker, 'message')
+			writeCache(options, key, text)
+			expect(await sizes).toStrictEqual([[text.length]])
+			await exited
+		} finally {
+			scratch.destroy()
+		}
+	})
+})
+
+describe('matchesCacheRelease', () => {
+	it('lists the npm release lifecycle events', () => {
+		expect(CACHE_LIFECYCLES).toStrictEqual(['prepublishOnly', 'prepack', 'prepare', 'publish'])
+	})
+
+	it.each(['prepublishOnly', 'prepack', 'prepare', 'publish'])('returns true for %s', (event) => {
+		expect(matchesCacheRelease({ npm_lifecycle_event: event })).toBe(true)
+	})
+
+	it('returns false for any other or an absent lifecycle event', () => {
+		expect(matchesCacheRelease({ npm_lifecycle_event: 'test' })).toBe(false)
+		expect(matchesCacheRelease({ npm_lifecycle_event: 'publishing' })).toBe(false)
+		expect(matchesCacheRelease({})).toBe(false)
+	})
+})
+
+describe('resolveCacheEnabled', () => {
+	const installed = join(
+		sep,
+		'repo',
+		'node_modules',
+		'@orkestrel',
+		'test',
+		'dist',
+		'src',
+		'server',
+		'index.js',
+	)
+	const checkout = join(sep, 'repo', 'src', 'server', 'helpers.ts')
+
+	it('refuses a release event in the host environment even with an empty injected environment and enabled set', () => {
+		expect(
+			resolveCacheEnabled({ scope: 'lint', enabled: true, environment: {} }, checkout, {
+				npm_lifecycle_event: 'publish',
+			}),
+		).toBe(false)
+		expect(
+			resolveCacheEnabled(
+				{ scope: 'lint', enabled: true, environment: { npm_lifecycle_event: 'prepack' } },
+				checkout,
+				{},
+			),
+		).toBe(false)
+		expect(
+			resolveCacheEnabled({ scope: 'lint', enabled: true, environment: {} }, checkout, {
+				npm_lifecycle_event: 'test',
+			}),
+		).toBe(true)
+	})
+
+	it.each([
+		{},
+		{ ORKESTREL_TEST_CACHE: '' },
+		{ ORKESTREL_TEST_CACHE: '0' },
+		{ ORKESTREL_TEST_CACHE: 'true' },
+	])('returns false inside node_modules for the environment %j', (environment) => {
+		expect(resolveCacheEnabled({ scope: 'lint', environment }, installed, {})).toBe(false)
+	})
+
+	it('returns true only for exactly 1 inside node_modules and lets enabled override the variable', () => {
+		const on = { ORKESTREL_TEST_CACHE: '1' }
+		expect(resolveCacheEnabled({ scope: 'lint', environment: on }, installed, {})).toBe(true)
+		expect(resolveCacheEnabled({ scope: 'lint' }, installed, on)).toBe(true)
+		expect(resolveCacheEnabled({ scope: 'lint', environment: on }, checkout, {})).toBe(false)
+		expect(
+			resolveCacheEnabled({ scope: 'lint', enabled: false, environment: on }, installed, {}),
+		).toBe(false)
+		expect(
+			resolveCacheEnabled({ scope: 'lint', enabled: true, environment: {} }, checkout, {}),
+		).toBe(true)
+	})
+})
+
+describe('resolveCacheLimit', () => {
+	it('returns the limit, or CACHE_LIMIT when it is absent', () => {
+		expect(resolveCacheLimit({ scope: 'lint', limit: 8 })).toBe(8)
+		expect(resolveCacheLimit({ scope: 'lint' })).toBe(CACHE_LIMIT)
+	})
+
+	it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+		'throws for the limit %s',
+		(limit) => {
+			expect(() => resolveCacheLimit({ scope: 'lint', limit })).toThrow('positive integer')
+		},
+	)
+})
+
+describe('resolveCacheDirectory', () => {
+	it('returns the scope directory below tmp/cache in the root', () => {
+		expect(resolveCacheDirectory({ scope: 'lint', root: join(sep, 'repo') })).toBe(
+			join(sep, 'repo', 'tmp', 'cache', 'lint'),
+		)
+	})
+
+	it('resolves a relative root from the working directory', () => {
+		expect(resolveCacheDirectory({ scope: 'lint', root: join('tmp', 'nested') })).toBe(
+			join(process.cwd(), 'tmp', 'nested', 'tmp', 'cache', 'lint'),
+		)
+	})
+
+	it.each(['', '.', '..', 'a/b', 'a\\b'])('throws for the scope %j', (scope) => {
+		expect(() => resolveCacheDirectory({ scope })).toThrow('one path segment')
+	})
+})
+
+describe('collectCacheModules', () => {
+	it('returns the helper, its constants, and every tla source file in the source layout', () => {
+		const scratch = createScratch({
+			files: {
+				'src/server/helpers.ts': '',
+				'src/server/constants.ts': '',
+				'src/server/tla/helpers.ts': '',
+				'src/server/tla/types.ts': '',
+				'src/server/tla/notes.md': '',
+				'src/core/tla/constants.ts': '',
+				'src/core/tla/helpers.ts': '',
+			},
+		})
+		try {
+			expect(collectCacheModules(join(scratch.path, 'src/server/helpers.ts'))).toStrictEqual(
+				[
+					'src/core/tla/constants.ts',
+					'src/core/tla/helpers.ts',
+					'src/server/constants.ts',
+					'src/server/helpers.ts',
+					'src/server/tla/helpers.ts',
+					'src/server/tla/types.ts',
+				]
+					.map((path) => join(scratch.path, path))
+					.toSorted(),
+			)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('returns the server and core bundles in the built layout', () => {
+		const helper = join(sep, 'repo', 'dist', 'src', 'server', 'index.js')
+		expect(collectCacheModules(helper)).toStrictEqual([
+			helper,
+			join(sep, 'repo', 'dist', 'src', 'core', 'index.js'),
+		])
+	})
+
+	it('returns undefined when a source-layout tla directory is missing', () => {
+		const scratch = createScratch({
+			files: { 'src/server/helpers.ts': '', 'src/server/tla/helpers.ts': '' },
+		})
+		try {
+			expect(collectCacheModules(join(scratch.path, 'src/server/helpers.ts'))).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+})
+
+describe('readCacheIdentity', () => {
+	it('changes the digest after a same-size, same-time content change to the scanTLA module or the core tla constants', () => {
+		const scratch = createScratch({
+			files: {
+				'package.json': '{}',
+				'src/server/helpers.ts': '',
+				'src/server/constants.ts': '',
+				'src/server/tla/helpers.ts': 'a',
+				'src/core/tla/constants.ts': 'a',
+			},
+		})
+		try {
+			const helper = join(scratch.path, 'src/server/helpers.ts')
+			const options = { scope: 'tla', root: scratch.path }
+			const moment = new Date('2001-01-01T00:00:00Z')
+			utimesSync(join(scratch.path, 'src/server/tla/helpers.ts'), moment, moment)
+			utimesSync(join(scratch.path, 'src/core/tla/constants.ts'), moment, moment)
+			const first = requireValue(readCacheIdentity(options, ['spec'], helper, {}))
+			expect(first.node).toBe(process.version)
+			expect(first.version).toBeUndefined()
+			expect(first.platform).toBe(process.platform)
+			expect(first.arch).toBe(process.arch)
+			expect(first.modules).toHaveLength(4)
+			scratch.write('src/server/tla/helpers.ts', 'b')
+			utimesSync(join(scratch.path, 'src/server/tla/helpers.ts'), moment, moment)
+			const second = requireValue(readCacheIdentity(options, ['spec'], helper, {}))
+			expect(computeCacheDigest(second)).not.toBe(computeCacheDigest(first))
+			scratch.write('src/core/tla/constants.ts', 'b')
+			utimesSync(join(scratch.path, 'src/core/tla/constants.ts'), moment, moment)
+			const third = requireValue(readCacheIdentity(options, ['spec'], helper, {}))
+			expect(computeCacheDigest(third)).not.toBe(computeCacheDigest(second))
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('changes the digest when a named host variable changes, including from unset to empty', () => {
+		const scratch = createScratch({
+			files: {
+				'package.json': '{}',
+				'src/server/helpers.ts': '',
+				'src/server/constants.ts': '',
+				'src/server/tla/helpers.ts': '',
+				'src/core/tla/constants.ts': '',
+			},
+		})
+		try {
+			const helper = join(scratch.path, 'src/server/helpers.ts')
+			const options = {
+				scope: 'tla',
+				root: scratch.path,
+				variables: ['TLA_TS_RUNTIME_DIFFERENTIAL'],
+			}
+			const digests = [
+				{},
+				{ TLA_TS_RUNTIME_DIFFERENTIAL: '' },
+				{ TLA_TS_RUNTIME_DIFFERENTIAL: '1' },
+			].map((host) =>
+				computeCacheDigest(requireValue(readCacheIdentity(options, [], helper, host))),
+			)
+			expect(new Set(digests).size).toBe(digests.length)
+			expect(
+				computeCacheDigest(
+					requireValue(
+						readCacheIdentity({ ...options, variables: [] }, [], helper, {
+							TLA_TS_RUNTIME_DIFFERENTIAL: '1',
+						}),
+					),
+				),
+			).toBe(
+				computeCacheDigest(
+					requireValue(readCacheIdentity({ ...options, variables: [] }, [], helper, {})),
+				),
+			)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('reads this package version beside the bundle in the built layout and refuses without it', () => {
+		const scratch = createScratch({
+			files: {
+				'package.json': JSON.stringify({ name: '@orkestrel/test', version: '1.2.3' }),
+				'dist/src/server/index.js': '',
+				'dist/src/core/index.js': '',
+			},
+		})
+		try {
+			const helper = join(scratch.path, 'dist/src/server/index.js')
+			const options = { scope: 'tla', root: scratch.path }
+			const first = requireValue(readCacheIdentity(options, [], helper, {}))
+			expect(first.version).toBe('1.2.3')
+			scratch.write('package.json', JSON.stringify({ name: '@orkestrel/test', version: '1.2.4' }))
+			expect(computeCacheDigest(requireValue(readCacheIdentity(options, [], helper, {})))).not.toBe(
+				computeCacheDigest(first),
+			)
+			scratch.write('package.json', JSON.stringify({ name: '@orkestrel/test' }))
+			expect(readCacheIdentity(options, [], helper, {})).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it.each([
+		[
+			'source',
+			'src/server/helpers.ts',
+			{
+				'src/server/constants.ts': '',
+				'src/server/tla/helpers.ts': '',
+				'src/core/tla/helpers.ts': '',
+			},
+		],
+		['built', 'dist/src/server/index.js', { 'dist/src/core/index.js': '' }],
+	])(
+		'keys every package this package depends on, transitively, from its own root in the %s layout',
+		(_layout, entry, files) => {
+			const scratch = createScratch({
+				files: {
+					...files,
+					[entry]: '',
+					'package.json': JSON.stringify({
+						name: '@orkestrel/test',
+						version: '1.2.3',
+						dependencies: { '@fixture/contract': '^1.0.0' },
+					}),
+					'node_modules/@fixture/contract/package.json': JSON.stringify({
+						name: '@fixture/contract',
+						version: '1.0.0',
+						dependencies: { '@fixture/deep': '^2.0.0' },
+					}),
+					'node_modules/@fixture/deep/package.json': JSON.stringify({
+						name: '@fixture/deep',
+						version: '2.0.0',
+					}),
+				},
+			})
+			try {
+				const helper = join(scratch.path, entry)
+				const options = { scope: 'tla', root: scratch.path }
+				const first = requireValue(readCacheIdentity(options, [], helper, {}))
+				expect(first.dependencies).toStrictEqual([
+					{ name: '@fixture/contract', version: '1.0.0' },
+					{ name: '@fixture/deep', version: '2.0.0' },
+				])
+				scratch.write(
+					'node_modules/@fixture/deep/package.json',
+					JSON.stringify({ name: '@fixture/deep', version: '2.0.1' }),
+				)
+				const second = requireValue(readCacheIdentity(options, [], helper, {}))
+				expect(computeCacheDigest(second)).not.toBe(computeCacheDigest(first))
+				scratch.write('node_modules/@fixture/deep/package.json', '{}')
+				expect(readCacheIdentity(options, [], helper, {})).toBeUndefined()
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it('returns undefined when a module file or a tool cannot be read', () => {
+		const scratch = createScratch({
+			files: {
+				'package.json': '{}',
+				'src/server/helpers.ts': '',
+				'src/server/tla/helpers.ts': '',
+				'src/core/tla/helpers.ts': '',
+			},
+		})
+		try {
+			const helper = join(scratch.path, 'src/server/helpers.ts')
+			expect(
+				readCacheIdentity({ scope: 'tla', root: scratch.path }, [], helper, {}),
+			).toBeUndefined()
+			scratch.write('src/server/constants.ts', '')
+			expect(readCacheIdentity({ scope: 'tla', root: scratch.path }, [], helper, {})).toBeDefined()
+			expect(
+				readCacheIdentity(
+					{ scope: 'tla', root: scratch.path, tools: ['absenttool'] },
+					[],
+					helper,
+					{},
+				),
+			).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+})
+
+describe('readCacheTool', () => {
+	it('reads every package file outside node_modules, so an ESM-only chunk, a CJS-only entry, or an ecmascript file change misses', () => {
+		const scratch = createScratch({
+			files: {
+				'node_modules/enginetool/package.json': JSON.stringify({
+					name: 'enginetool',
+					version: '2.0.0',
+					main: 'dist/index.cjs',
+					module: 'dist/index.js',
+					exports: { '.': { import: './dist/index.js', require: './dist/index.cjs' } },
+				}),
+				'node_modules/enginetool/dist/index.js': 'export * from "./chunks/solver.js"\n',
+				'node_modules/enginetool/dist/index.cjs': 'module.exports = {}\n',
+				'node_modules/enginetool/dist/chunks/solver.js': 'export const solve = 1\n',
+				'node_modules/enginetool/ecmascript/lib.d.ts': 'declare const lib: 1\n',
+				'node_modules/enginetool/node_modules/inner/index.js': '',
+			},
+		})
+		try {
+			const tool = requireValue(readCacheTool(scratch.path, 'enginetool'))
+			expect(tool.version).toBe('2.0.0')
+			expect(tool.dependencies).toStrictEqual([])
+			expect(tool.files.map((file) => file.path)).toStrictEqual([
+				'dist/chunks/solver.js',
+				'dist/index.cjs',
+				'dist/index.js',
+				'ecmascript/lib.d.ts',
+				'package.json',
+			])
+			const options = {
+				scope: 'tla',
+				root: scratch.path,
+				enabled: true,
+				environment: {},
+				tools: ['enginetool'],
+			}
+			const first = requireValue(computeCacheKey(options, ['spec']))
+			const moment = new Date('2001-01-01T00:00:00Z')
+			utimesSync(
+				join(scratch.path, 'node_modules/enginetool/dist/chunks/solver.js'),
+				moment,
+				moment,
+			)
+			const chunked = requireValue(computeCacheKey(options, ['spec']))
+			expect(chunked).not.toBe(first)
+			utimesSync(join(scratch.path, 'node_modules/enginetool/dist/index.cjs'), moment, moment)
+			const required = requireValue(computeCacheKey(options, ['spec']))
+			expect(required).not.toBe(chunked)
+			utimesSync(join(scratch.path, 'node_modules/enginetool/ecmascript/lib.d.ts'), moment, moment)
+			const declared = requireValue(computeCacheKey(options, ['spec']))
+			expect(declared).not.toBe(required)
+			utimesSync(
+				join(scratch.path, 'node_modules/enginetool/node_modules/inner/index.js'),
+				moment,
+				moment,
+			)
+			expect(computeCacheKey(options, ['spec'])).toBe(declared)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('keys every transitive dependency, so a change in only the deepest version misses', () => {
+		const scratch = createScratch({
+			files: {
+				'node_modules/enginetool/package.json': JSON.stringify({
+					name: 'enginetool',
+					version: '2.0.0',
+					dependencies: { '@fixture/bridge': '6.0.2' },
+				}),
+				'node_modules/@fixture/bridge/package.json': JSON.stringify({
+					name: '@fixture/bridge',
+					version: '6.0.2',
+					dependencies: { '@fixture/old': 'npm:compiler@^6' },
+				}),
+				'node_modules/@fixture/old/package.json': JSON.stringify({
+					name: 'compiler',
+					version: '6.0.3',
+				}),
+			},
+		})
+		try {
+			expect(requireValue(readCacheTool(scratch.path, 'enginetool')).dependencies).toStrictEqual([
+				{ name: '@fixture/bridge', version: '6.0.2' },
+				{ name: '@fixture/old', version: '6.0.3' },
+			])
+			const options = {
+				scope: 'tla',
+				root: scratch.path,
+				enabled: true,
+				environment: {},
+				tools: ['enginetool'],
+			}
+			const first = requireValue(computeCacheKey(options, ['spec']))
+			scratch.write(
+				'node_modules/@fixture/old/package.json',
+				JSON.stringify({ name: 'compiler', version: '6.0.4' }),
+			)
+			expect(computeCacheKey(options, ['spec'])).not.toBe(first)
+			scratch.remove('node_modules/@fixture/old')
+			expect(readCacheTool(scratch.path, 'enginetool')).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('adds the integrity the hidden lockfile lists, and keys without it when unlisted', () => {
+		const scratch = createScratch({
+			files: {
+				'node_modules/enginetool/package.json': JSON.stringify({
+					name: 'enginetool',
+					version: '2.0.0',
+				}),
+			},
+		})
+		try {
+			const options = {
+				scope: 'tla',
+				root: scratch.path,
+				enabled: true,
+				environment: {},
+				tools: ['enginetool'],
+			}
+			expect(readCacheTool(scratch.path, 'enginetool')?.integrity).toBeUndefined()
+			const unlisted = requireValue(computeCacheKey(options, ['spec']))
+			scratch.write(
+				'node_modules/.package-lock.json',
+				JSON.stringify({
+					packages: { 'node_modules/enginetool': { version: '2.0.0', integrity: 'sha512-first' } },
+				}),
+			)
+			expect(readCacheTool(scratch.path, 'enginetool')?.integrity).toBe('sha512-first')
+			const listed = requireValue(computeCacheKey(options, ['spec']))
+			expect(listed).not.toBe(unlisted)
+			scratch.write(
+				'node_modules/.package-lock.json',
+				JSON.stringify({
+					packages: { 'node_modules/enginetool': { version: '2.0.0', integrity: 'sha512-second' } },
+				}),
+			)
+			expect(computeCacheKey(options, ['spec'])).not.toBe(listed)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it.runIf(DIRECTORY_LINKS)(
+		'resolves a linked tool root to its real path before walking its dependencies',
+		() => {
+			const scratch = createScratch({
+				files: {
+					'node_modules/.store/enginetool/node_modules/enginetool/package.json': JSON.stringify({
+						name: 'enginetool',
+						version: '2.0.0',
+						dependencies: { compiler: '^6' },
+					}),
+					'node_modules/.store/enginetool/node_modules/compiler/package.json': JSON.stringify({
+						name: 'compiler',
+						version: '6.0.4',
+					}),
+					'node_modules/compiler/package.json': JSON.stringify({
+						name: 'compiler',
+						version: '5.9.0',
+					}),
+					'node_modules/.package-lock.json': JSON.stringify({
+						packages: { 'node_modules/enginetool': { link: true, integrity: 'sha512-linked' } },
+					}),
+				},
+			})
+			try {
+				scratch.link(
+					'node_modules/enginetool',
+					join(scratch.path, 'node_modules/.store/enginetool/node_modules/enginetool'),
+				)
+				const tool = requireValue(readCacheTool(scratch.path, 'enginetool'))
+				expect(tool.dependencies).toStrictEqual([{ name: 'compiler', version: '6.0.4' }])
+				expect(tool.integrity).toBe('sha512-linked')
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it('returns undefined for an absent package or a missing version', () => {
+		const scratch = createScratch({
+			files: {
+				'node_modules/unversioned/package.json': JSON.stringify({ name: 'unversioned' }),
+			},
+		})
+		try {
+			expect(readCacheTool(scratch.path, 'absenttool')).toBeUndefined()
+			expect(readCacheTool(scratch.path, 'unversioned')).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it.runIf(FILE_LINKS)('returns undefined for a package holding a symbolic link', () => {
+		const scratch = createScratch({
+			files: {
+				'node_modules/linked/package.json': JSON.stringify({ name: 'linked', version: '1.0.0' }),
+				'outside.js': '',
+			},
+		})
+		try {
+			expect(readCacheTool(scratch.path, 'linked')).toBeDefined()
+			scratch.link('node_modules/linked/index.js', join(scratch.path, 'outside.js'))
+			expect(readCacheTool(scratch.path, 'linked')).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+})
+
+describe('listCacheFiles', () => {
+	it('lists the installed tla package well inside CACHE_FILE_LIMIT', () => {
+		const tla = realpathSync(requireValue(resolveCachePackage(process.cwd(), 'tla')))
+		const files = requireValue(listCacheFiles(tla))
+		expect(files.length).toBeGreaterThan(0)
+		expect(files.length).toBeLessThan(CACHE_FILE_LIMIT / 4)
+	})
+
+	it('returns every regular file sorted by relative path and skips node_modules', () => {
+		const scratch = createScratch({
+			files: {
+				'b.js': 'b',
+				'a/z.js': 'zz',
+				'a/b/c.js': '',
+				'node_modules/skipped/index.js': '',
+				'a/node_modules/skipped.js': '',
+			},
+		})
+		try {
+			expect(
+				requireValue(listCacheFiles(scratch.path)).map((file) => [file.path, file.size]),
+			).toStrictEqual([
+				['a/b/c.js', 0],
+				['a/z.js', 2],
+				['b.js', 1],
+			])
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it.runIf(FILE_LINKS)('returns undefined for a tree holding a symbolic link', () => {
+		const scratch = createScratch({ files: { 'tree/index.js': '', 'outside.js': '' } })
+		try {
+			expect(listCacheFiles(join(scratch.path, 'tree'))).toHaveLength(1)
+			scratch.link('tree/linked.js', join(scratch.path, 'outside.js'))
+			expect(listCacheFiles(join(scratch.path, 'tree'))).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('returns undefined for a tree holding more than CACHE_FILE_LIMIT entries', () => {
+		const chunks = Object.fromEntries(
+			Array.from({ length: CACHE_FILE_LIMIT }, (_, index) => [
+				`tree/chunks/part${String(index)}.js`,
+				'',
+			]),
+		)
+		const scratch = createScratch({ files: chunks })
+		try {
+			expect(listCacheFiles(join(scratch.path, 'tree'))).toBeUndefined()
+			scratch.remove('tree/chunks/part0.js')
+			expect(listCacheFiles(join(scratch.path, 'tree'))).toHaveLength(CACHE_FILE_LIMIT - 1)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	// Where this case skips, the missing-directory case reaches the same catch around the walk.
+	it('returns undefined for a tree holding a directory it cannot list', (context) => {
+		const scratch = createScratch({ files: { 'tree/index.js': '', 'tree/locked/inner.js': '' } })
+		try {
+			chmodSync(join(scratch.path, 'tree/locked'), 0)
+			const refused = captureError(() => readdirSync(join(scratch.path, 'tree/locked')))
+			// A uid of 0 lists a mode-0 directory and Windows ignores the bit, so the case is keyed to the refusal.
+			context.skip(refused === undefined, 'this host lists a directory whose mode is 0')
+			expect(listCacheFiles(join(scratch.path, 'tree'))).toBeUndefined()
+		} finally {
+			chmodSync(join(scratch.path, 'tree/locked'), 0o700)
+			scratch.destroy()
+		}
+	})
+
+	it('returns undefined for a missing directory', () => {
+		const scratch = createScratch()
+		try {
+			expect(listCacheFiles(join(scratch.path, 'absent'))).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+})
+
+describe('resolveCachePackage', () => {
+	it('returns the nearest node_modules package directory holding a package.json', () => {
+		const scratch = createScratch({
+			files: {
+				'node_modules/outer/package.json': '{}',
+				'node_modules/outer/node_modules/inner/package.json': '{}',
+				'node_modules/inner/package.json': '{}',
+			},
+		})
+		try {
+			const outer = join(scratch.path, 'node_modules', 'outer')
+			expect(resolveCachePackage(scratch.path, 'outer')).toBe(outer)
+			expect(resolveCachePackage(outer, 'inner')).toBe(join(outer, 'node_modules', 'inner'))
+			expect(resolveCachePackage(scratch.path, 'inner')).toBe(
+				join(scratch.path, 'node_modules', 'inner'),
+			)
+			expect(resolveCachePackage(scratch.path, 'absenttool')).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+})
+
+describe('readCacheDependencies', () => {
+	it('joins a package reached twice once and refuses an unresolvable dependency', () => {
+		const scratch = createScratch({
+			files: {
+				'package.json': JSON.stringify({ dependencies: { left: '1', right: '1' } }),
+				'node_modules/left/package.json': JSON.stringify({
+					version: '1.0.0',
+					dependencies: { shared: '1' },
+				}),
+				'node_modules/right/package.json': JSON.stringify({
+					version: '1.0.0',
+					dependencies: { shared: '1' },
+				}),
+				'node_modules/shared/package.json': JSON.stringify({ version: '1.0.0' }),
+			},
+		})
+		try {
+			expect(
+				requireValue(readCacheDependencies(scratch.path, scratch.path)).map((entry) => entry.name),
+			).toStrictEqual(['left', 'right', 'shared'])
+			scratch.write(
+				'node_modules/right/package.json',
+				JSON.stringify({ version: '1.0.0', dependencies: { absenttool: '1' } }),
+			)
+			expect(readCacheDependencies(scratch.path, scratch.path)).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('ends a dependency cycle and joins each package in it once', () => {
+		const scratch = createScratch({
+			files: {
+				'package.json': JSON.stringify({ dependencies: { alpha: '1' } }),
+				'node_modules/alpha/package.json': JSON.stringify({
+					version: '1.0.0',
+					dependencies: { beta: '1' },
+				}),
+				'node_modules/beta/package.json': JSON.stringify({
+					version: '2.0.0',
+					dependencies: { alpha: '1' },
+				}),
+			},
+		})
+		try {
+			expect(readCacheDependencies(scratch.path, scratch.path)).toStrictEqual([
+				{ name: 'alpha', version: '1.0.0' },
+				{ name: 'beta', version: '2.0.0' },
+			])
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it.runIf(DIRECTORY_LINKS)(
+		'finds a nested dependency only by resolving from a linked intermediate real path',
+		() => {
+			const scratch = createScratch({
+				files: {
+					'package.json': JSON.stringify({ dependencies: { bridge: '1' } }),
+					'store/bridge/package.json': JSON.stringify({
+						version: '1.0.0',
+						dependencies: { deep: '1' },
+					}),
+					'store/node_modules/deep/package.json': JSON.stringify({ version: '3.0.0' }),
+				},
+			})
+			try {
+				scratch.link('node_modules/bridge', join(scratch.path, 'store/bridge'))
+				expect(readCacheDependencies(scratch.path, scratch.path)).toStrictEqual([
+					{ name: 'bridge', version: '1.0.0' },
+					{ name: 'deep', version: '3.0.0' },
+				])
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it('returns undefined past CACHE_PACKAGE_LIMIT packages', () => {
+		const names = Array.from(
+			{ length: CACHE_PACKAGE_LIMIT + 1 },
+			(_, index) => `chain${String(index)}`,
+		)
+		const files = Object.fromEntries(
+			names.map((name) => [
+				`node_modules/${name}/package.json`,
+				JSON.stringify({ version: '1.0.0' }),
+			]),
+		)
+		const scratch = createScratch({
+			files: {
+				...files,
+				'package.json': JSON.stringify({
+					dependencies: Object.fromEntries(names.map((name) => [name, '1'])),
+				}),
+			},
+		})
+		try {
+			expect(readCacheDependencies(scratch.path, scratch.path)).toBeUndefined()
+			scratch.write(
+				'package.json',
+				JSON.stringify({
+					dependencies: Object.fromEntries(names.slice(1).map((name) => [name, '1'])),
+				}),
+			)
+			expect(readCacheDependencies(scratch.path, scratch.path)).toHaveLength(CACHE_PACKAGE_LIMIT)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('reaches the compiler the installed tla loads through its npm alias', () => {
+		const tla = requireValue(resolveCachePackage(process.cwd(), 'tla'))
+		const reached = requireValue(readCacheDependencies(realpathSync(tla), process.cwd()))
+		expect(reached.map((entry) => entry.name)).toStrictEqual([
+			'@typescript/old',
+			'@typescript/typescript6',
+		])
+		expect(reached.every((entry) => entry.integrity?.startsWith('sha512-'))).toBe(true)
+	})
+})
+
+describe('readCacheIntegrity', () => {
+	it('keys each requested listed integrity by real path and returns an empty record without a lockfile', () => {
+		const scratch = createScratch({
+			files: {
+				'node_modules/.package-lock.json': JSON.stringify({
+					packages: {
+						'': { name: 'workspace' },
+						'node_modules/tool': { integrity: 'sha512-tool' },
+						'node_modules/tool/node_modules/inner': { integrity: 'sha512-inner' },
+					},
+				}),
+				'node_modules/tool/package.json': '{}',
+				'node_modules/tool/node_modules/inner/package.json': '{}',
+			},
+		})
+		try {
+			const real = realpathSync(scratch.path)
+			const tool = join(real, 'node_modules', 'tool')
+			const inner = join(tool, 'node_modules', 'inner')
+			const absent = join(real, 'node_modules', 'absent')
+			expect(readCacheIntegrity(scratch.path, [tool, inner, absent])).toStrictEqual({
+				[tool]: 'sha512-tool',
+				[inner]: 'sha512-inner',
+			})
+			scratch.write('node_modules/.package-lock.json', '{"packages":')
+			expect(readCacheIntegrity(scratch.path, [tool])).toStrictEqual({})
+			scratch.remove('node_modules/.package-lock.json')
+			expect(readCacheIntegrity(scratch.path, [tool])).toStrictEqual({})
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it('keeps the integrity of a workspace member whose tool sits in the workspace root node_modules', () => {
+		const lock = JSON.stringify({
+			packages: {
+				'packages/member': { name: 'member' },
+				'node_modules/member': { link: true, resolved: 'packages/member' },
+				'node_modules/enginetool': { version: '2.0.0', integrity: 'sha512-first' },
+			},
+		})
+		const scratch = createScratch({
+			files: {
+				'packages/member/package.json': JSON.stringify({ name: 'member' }),
+				'node_modules/enginetool/package.json': JSON.stringify({
+					name: 'enginetool',
+					version: '2.0.0',
+				}),
+				'node_modules/.package-lock.json': lock,
+			},
+		})
+		try {
+			const member = join(scratch.path, 'packages/member')
+			const options = {
+				scope: 'tla',
+				root: member,
+				enabled: true,
+				environment: {},
+				tools: ['enginetool'],
+			}
+			expect(readCacheTool(member, 'enginetool')?.integrity).toBe('sha512-first')
+			const first = requireValue(computeCacheKey(options, ['spec']))
+			scratch.write(
+				'node_modules/.package-lock.json',
+				lock.replace('sha512-first', 'sha512-second'),
+			)
+			expect(readCacheTool(member, 'enginetool')?.integrity).toBe('sha512-second')
+			expect(computeCacheKey(options, ['spec'])).not.toBe(first)
+		} finally {
+			scratch.destroy()
+		}
+	})
+
+	it.runIf(DIRECTORY_LINKS)(
+		'keeps the integrity of a tool inside a node_modules reached through a symbolic link',
+		() => {
+			const lock = JSON.stringify({
+				packages: {
+					'node_modules/enginetool': { version: '2.0.0', integrity: 'sha512-first' },
+					'node_modules/compiler': { version: '6.0.3', integrity: 'sha512-compiler' },
+				},
+			})
+			const scratch = createScratch({
+				files: {
+					'store/node_modules/enginetool/package.json': JSON.stringify({
+						name: 'enginetool',
+						version: '2.0.0',
+						dependencies: { compiler: '^6' },
+					}),
+					'store/node_modules/compiler/package.json': JSON.stringify({
+						name: 'compiler',
+						version: '6.0.3',
+					}),
+					'store/node_modules/.package-lock.json': lock,
+					'workspace/package.json': '{}',
+				},
+			})
+			try {
+				scratch.link('workspace/node_modules', join(scratch.path, 'store/node_modules'))
+				const root = join(scratch.path, 'workspace')
+				const options = {
+					scope: 'tla',
+					root,
+					enabled: true,
+					environment: {},
+					tools: ['enginetool'],
+				}
+				const tool = requireValue(readCacheTool(root, 'enginetool'))
+				expect(tool.integrity).toBe('sha512-first')
+				expect(tool.dependencies).toStrictEqual([
+					{ name: 'compiler', version: '6.0.3', integrity: 'sha512-compiler' },
+				])
+				const real = realpathSync(join(scratch.path, 'store/node_modules/enginetool'))
+				expect(readCacheIntegrity(join(scratch.path, 'elsewhere'), [real])).toStrictEqual({
+					[real]: 'sha512-first',
+				})
+				const first = requireValue(computeCacheKey(options, ['spec']))
+				scratch.write(
+					'store/node_modules/.package-lock.json',
+					lock.replace('sha512-first', 'sha512-second'),
+				)
+				expect(computeCacheKey(options, ['spec'])).not.toBe(first)
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it.runIf(DIRECTORY_LINKS)(
+		'reads root lockfile integrity for a real path outside every node_modules',
+		() => {
+			const scratch = createScratch({
+				files: {
+					'vendor/enginetool/package.json': '{}',
+					'node_modules/.package-lock.json': JSON.stringify({
+						packages: { 'node_modules/enginetool': { integrity: 'sha512-root' } },
+					}),
+				},
+			})
+			try {
+				scratch.link('node_modules/enginetool', join(scratch.path, 'vendor/enginetool'))
+				const real = realpathSync(join(scratch.path, 'vendor/enginetool'))
+				expect(real.split(sep)).not.toContain('node_modules')
+				expect(readCacheIntegrity(scratch.path, [real])).toStrictEqual({ [real]: 'sha512-root' })
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it.runIf(DIRECTORY_LINKS)(
+		'keeps the first listed integrity when two lockfiles list one real path',
+		() => {
+			const scratch = createScratch({
+				files: {
+					'store/node_modules/enginetool/package.json': '{}',
+					'store/node_modules/.package-lock.json': JSON.stringify({
+						packages: { 'node_modules/enginetool': { integrity: 'sha512-store' } },
+					}),
+					'node_modules/.package-lock.json': JSON.stringify({
+						packages: { 'node_modules/enginetool': { integrity: 'sha512-root' } },
+					}),
+				},
+			})
+			try {
+				scratch.link('node_modules/enginetool', join(scratch.path, 'store/node_modules/enginetool'))
+				const real = realpathSync(join(scratch.path, 'store/node_modules/enginetool'))
+				expect(readCacheIntegrity(scratch.path, [real])).toStrictEqual({ [real]: 'sha512-root' })
+				expect(readCacheIntegrity(join(scratch.path, 'elsewhere'), [real])).toStrictEqual({
+					[real]: 'sha512-store',
+				})
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it('falls back to the joined path for a lockfile key that does not resolve', () => {
+		const scratch = createScratch({
+			files: {
+				'node_modules/.package-lock.json': JSON.stringify({
+					packages: { 'node_modules/ghost': { integrity: 'sha512-ghost' } },
+				}),
+			},
+		})
+		try {
+			const joined = join(scratch.path, 'node_modules', 'ghost')
+			expect(existsSync(joined)).toBe(false)
+			expect(readCacheIntegrity(scratch.path, [joined])).toStrictEqual({
+				[joined]: 'sha512-ghost',
+			})
+		} finally {
+			scratch.destroy()
+		}
+	})
+})
+
+describe('readCacheManifest', () => {
+	it('returns the package.json record, or undefined for a missing, malformed, or non-object file', () => {
+		const scratch = createScratch({
+			files: {
+				'good/package.json': '{"version":"1.0.0"}',
+				'broken/package.json': '{"version":',
+				'listed/package.json': '[1]',
+			},
+		})
+		try {
+			expect(readCacheManifest(join(scratch.path, 'good'))).toStrictEqual({ version: '1.0.0' })
+			expect(readCacheManifest(join(scratch.path, 'broken'))).toBeUndefined()
+			expect(readCacheManifest(join(scratch.path, 'listed'))).toBeUndefined()
+			expect(readCacheManifest(join(scratch.path, 'absent'))).toBeUndefined()
+		} finally {
+			scratch.destroy()
+		}
+	})
+})
+
+describe('computeCacheDigest', () => {
+	const tool = {
+		name: 'tla',
+		version: '0.0.22',
+		integrity: 'sha512-tool',
+		dependencies: [{ name: '@typescript/typescript6', version: '6.0.2', integrity: 'sha512-six' }],
+		files: [{ path: 'dist/index.js', size: 4, mtime: 5 }],
+	}
+	const identity: CacheIdentity = {
+		scope: 'tla',
+		node: 'v22.18.0',
+		platform: 'linux',
+		arch: 'x64',
+		dependencies: [{ name: '@orkestrel/contract', version: '0.0.31' }],
+		tools: [tool],
+		modules: [{ path: '/repo/src/server/helpers.ts', digest: 'a'.repeat(64) }],
+		variables: { TLA_TS_RUNTIME_DIFFERENTIAL: undefined },
+		parts: ['spec', '{"name":"cycle"}'],
+	}
+
+	it('changes the digest at each step as the node, platform, arch, tool name, and tool file path change in turn', () => {
+		const node = { ...identity, node: 'v24.4.0' }
+		const platform = { ...node, platform: 'win32' }
+		const arch = { ...platform, arch: 'arm64' }
+		const named = { ...arch, tools: [{ ...tool, name: 'tlc' }] }
+		const moved = {
+			...named,
+			tools: [{ ...tool, name: 'tlc', files: [{ path: 'dist/index.cjs', size: 4, mtime: 5 }] }],
+		}
+		const steps = [identity, node, platform, arch, named, moved]
+		expect(new Set(steps.map((step) => computeCacheDigest(step))).size).toBe(steps.length)
+	})
+
+	it('returns one stable 64-character hex digest for one identity', () => {
+		const digest = computeCacheDigest(identity)
+		expect(digest).toMatch(/^[0-9a-f]{64}$/u)
+		expect(computeCacheDigest({ ...identity })).toBe(digest)
+	})
+
+	it.each([
+		['scope', { ...identity, scope: 'lint' }],
+		['Node version', { ...identity, node: 'v24.4.0' }],
+		['package version', { ...identity, version: '1.2.3' }],
+		['platform', { ...identity, platform: 'win32' }],
+		['architecture', { ...identity, arch: 'arm64' }],
+		['tool version', { ...identity, tools: [{ ...tool, version: '0.0.23' }] }],
+		[
+			'tool dependency version',
+			{
+				...identity,
+				tools: [
+					{
+						...tool,
+						dependencies: [
+							{ name: '@typescript/typescript6', version: '6.0.3', integrity: 'sha512-six' },
+						],
+					},
+				],
+			},
+		],
+		[
+			'tool dependency integrity',
+			{
+				...identity,
+				tools: [
+					{
+						...tool,
+						dependencies: [
+							{ name: '@typescript/typescript6', version: '6.0.2', integrity: 'sha512-other' },
+						],
+					},
+				],
+			},
+		],
+		['tool integrity', { ...identity, tools: [{ ...tool, integrity: 'sha512-other' }] }],
+		[
+			'package dependency version',
+			{ ...identity, dependencies: [{ name: '@orkestrel/contract', version: '0.0.32' }] },
+		],
+		[
+			'package dependency integrity',
+			{
+				...identity,
+				dependencies: [{ name: '@orkestrel/contract', version: '0.0.31', integrity: 'sha512-new' }],
+			},
+		],
+		[
+			'tool file time',
+			{ ...identity, tools: [{ ...tool, files: [{ path: 'dist/index.js', size: 4, mtime: 6 }] }] },
+		],
+		[
+			'tool file size',
+			{ ...identity, tools: [{ ...tool, files: [{ path: 'dist/index.js', size: 5, mtime: 5 }] }] },
+		],
+		[
+			'tool file path',
+			{ ...identity, tools: [{ ...tool, files: [{ path: 'dist/index.cjs', size: 4, mtime: 5 }] }] },
+		],
+		['tool name', { ...identity, tools: [{ ...tool, name: 'tlc' }] }],
+		[
+			'module digest',
+			{ ...identity, modules: [{ path: '/repo/src/server/helpers.ts', digest: 'b'.repeat(64) }] },
+		],
+		['empty variable', { ...identity, variables: { TLA_TS_RUNTIME_DIFFERENTIAL: '' } }],
+		['set variable', { ...identity, variables: { TLA_TS_RUNTIME_DIFFERENTIAL: '1' } }],
+		['parts', { ...identity, parts: ['spec ', '{"name":"cycle"}'] }],
+	])('changes the digest when the %s differs', (_component, variant) => {
+		expect(computeCacheDigest(variant)).not.toBe(computeCacheDigest(identity))
 	})
 })

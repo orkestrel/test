@@ -1,10 +1,23 @@
-import type { TLACase } from '@src/core'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
-import { captureError, invokeUnchecked, readProperty } from '@src/core'
-import { createScratch, listTLASpecs, readTLASpec, scanTLA, scanTLACitations } from '@src/server'
+import type { TLACase, TLATier } from '@src/core'
+import { mkdirSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { canonicalStringify } from '@orkestrel/contract'
+import { captureError, invokeUnchecked, readProperty, requireValue } from '@src/core'
+import {
+	computeCacheKey,
+	createScratch,
+	listTLASpecs,
+	readTLASpec,
+	scanTLA,
+	scanTLACitations,
+	TLA_CACHE_OPTIONS,
+} from '@src/server'
 import * as tla from 'tla'
 import { describe, expect, it } from 'vitest'
+
+// Cache scratches sit under the workspace so `tools: ['tla']` resolves from their root.
+const WORKSPACE_TMP = join(resolve(dirname(fileURLToPath(import.meta.url)), '../../../..'), 'tmp')
 
 const CLEAN_SPEC = [
 	'// Traces: src/a.ts:1-2',
@@ -360,6 +373,351 @@ describe('server tla helpers', () => {
 
 			const drift = await scanTLA(tla, { ...CLEAN_CASE, invariants: ['other'] }, CLEAN_SPEC)
 			expect(drift.findings.map((finding) => finding.rule)).toContain('invariants')
+		},
+	)
+
+	it(
+		'returns a stored zero-finding entry for identical inputs, keeps the tla tool under tools: [], and recomputes after a one-byte spec edit',
+		{ timeout: 60_000 },
+		async () => {
+			mkdirSync(WORKSPACE_TMP, { recursive: true })
+			const scratch = createScratch({ parent: WORKSPACE_TMP, prefix: 'cache-' })
+			try {
+				const cache = { root: scratch.path, enabled: true, environment: {} }
+				const key = requireValue(
+					computeCacheKey({ ...TLA_CACHE_OPTIONS, ...cache }, [
+						CLEAN_SPEC,
+						requireValue(canonicalStringify(CLEAN_CASE)),
+					]),
+				)
+				expect(
+					computeCacheKey({ ...TLA_CACHE_OPTIONS, ...cache, tools: [] }, [
+						CLEAN_SPEC,
+						requireValue(canonicalStringify(CLEAN_CASE)),
+					]),
+				).not.toBe(key)
+
+				const first = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, {
+					cache: { ...cache, tools: [], variables: [] },
+				})
+				expect(first.findings).toStrictEqual([])
+				expect(scratch.names('tmp/cache/tla')).toStrictEqual([`${key}.json`])
+				expect(scratch.read(`tmp/cache/tla/${key}.json`)).toBe(JSON.stringify({ key, ...first }))
+
+				scratch.write(
+					`tmp/cache/tla/${key}.json`,
+					JSON.stringify({ key, ...first, generated: 999_999 }),
+				)
+				const hit = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, { cache })
+				expect(hit).toStrictEqual({ ...first, generated: 999_999 })
+
+				const edited = await scanTLA(tla, CLEAN_CASE, `${CLEAN_SPEC}\n`, { cache })
+				expect(edited.findings).toStrictEqual([])
+				expect(edited.generated).toBe(first.generated)
+				expect(scratch.names('tmp/cache/tla')).toHaveLength(2)
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it(
+		'still reports control for a planted control that does not fire and stores no entry for it',
+		{ timeout: 60_000 },
+		async () => {
+			mkdirSync(WORKSPACE_TMP, { recursive: true })
+			const scratch = createScratch({ parent: WORKSPACE_TMP, prefix: 'cache-' })
+			try {
+				const cache = { root: scratch.path, enabled: true, environment: {} }
+				const silent: TLACase = {
+					...CLEAN_CASE,
+					controls: [
+						{
+							target: 'validPhase',
+							from: '|| state.phase === "done"',
+							to: '|| state.phase === "done"',
+						},
+						...CLEAN_CASE.controls.filter((control) => control.target === 'deadlock'),
+					],
+				}
+				const clean = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, { cache })
+				expect(clean.findings).toStrictEqual([])
+				const first = await scanTLA(tla, silent, CLEAN_SPEC, { cache })
+				const second = await scanTLA(tla, silent, CLEAN_SPEC, { cache })
+				expect(first.findings.map((finding) => finding.rule)).toStrictEqual(['control'])
+				expect(second.findings.map((finding) => finding.rule)).toStrictEqual(['control'])
+				expect(scratch.names('tmp/cache/tla')).toHaveLength(1)
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it(
+		'treats a malformed or finding-carrying stored entry as a miss and overwrites it',
+		{ timeout: 60_000 },
+		async () => {
+			mkdirSync(WORKSPACE_TMP, { recursive: true })
+			const scratch = createScratch({ parent: WORKSPACE_TMP, prefix: 'cache-' })
+			try {
+				const cache = { root: scratch.path, enabled: true, environment: {} }
+				const first = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, { cache })
+				const [name] = scratch.names('tmp/cache/tla')
+				const key = requireValue(name).slice(0, -'.json'.length)
+				const entry = `tmp/cache/tla/${key}.json`
+
+				scratch.write(entry, '{"name":')
+				const repaired = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, { cache })
+				expect(repaired).toStrictEqual(first)
+				expect(scratch.read(entry)).toBe(JSON.stringify({ key, ...repaired }))
+
+				scratch.write(
+					entry,
+					JSON.stringify({
+						key,
+						...first,
+						findings: [{ name: 'cleanCycle', rule: 'control', detail: 'Planted.' }],
+					}),
+				)
+				const recomputed = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, { cache })
+				expect(recomputed).toStrictEqual(first)
+				expect(scratch.read(entry)).toBe(JSON.stringify({ key, ...recomputed }))
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it.each([
+		['a negative generated count', { generated: -1 }],
+		['a fractional depth', { depth: 1.5 }],
+		['a distinct count above the case states', { distinct: CLEAN_CASE.states + 1 }],
+		['a mismatched case name', { name: 'otherCycle' }],
+		['an unknown tier', { tier: 'interpreted' }],
+	])(
+		'treats a stored entry with %s as a miss and overwrites it',
+		{ timeout: 90_000 },
+		async (_label, patch) => {
+			mkdirSync(WORKSPACE_TMP, { recursive: true })
+			const scratch = createScratch({ parent: WORKSPACE_TMP, prefix: 'cache-' })
+			try {
+				const cache = { root: scratch.path, enabled: true, environment: {} }
+				const first = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, { cache })
+				const [name] = scratch.names('tmp/cache/tla')
+				const key = requireValue(name).slice(0, -'.json'.length)
+				const entry = `tmp/cache/tla/${key}.json`
+				scratch.write(entry, JSON.stringify({ key, ...first, ...patch }))
+				const recomputed = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, { cache })
+				expect(recomputed).toStrictEqual(first)
+				expect(scratch.read(entry)).toBe(JSON.stringify({ key, ...first }))
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it(
+		'treats an entry copied from another key as a miss and overwrites it',
+		{ timeout: 90_000 },
+		async () => {
+			mkdirSync(WORKSPACE_TMP, { recursive: true })
+			const scratch = createScratch({ parent: WORKSPACE_TMP, prefix: 'cache-' })
+			try {
+				const cache = { root: scratch.path, enabled: true, environment: {} }
+				const edited = `${CLEAN_SPEC}\n`
+				const first = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, { cache })
+				const [name] = scratch.names('tmp/cache/tla')
+				const source = requireValue(name).slice(0, -'.json'.length)
+				const target = requireValue(
+					computeCacheKey({ ...TLA_CACHE_OPTIONS, ...cache }, [
+						edited,
+						requireValue(canonicalStringify(CLEAN_CASE)),
+					]),
+				)
+				scratch.write(
+					`tmp/cache/tla/${target}.json`,
+					JSON.stringify({ key: source, ...first, generated: 999_999 }),
+				)
+				const result = await scanTLA(tla, CLEAN_CASE, edited, { cache })
+				expect(result).toStrictEqual(first)
+				expect(scratch.read(`tmp/cache/tla/${target}.json`)).toBe(
+					JSON.stringify({ key: target, ...first }),
+				)
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it(
+		'returns the real result when the cache directory cannot be created',
+		{ timeout: 60_000 },
+		async () => {
+			mkdirSync(WORKSPACE_TMP, { recursive: true })
+			const scratch = createScratch({ parent: WORKSPACE_TMP, prefix: 'cache-' })
+			try {
+				scratch.write('tmp/cache', 'a file where the cache directory belongs')
+				const cache = { root: scratch.path, enabled: true, environment: {} }
+				const blocked = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, { cache })
+				const plain = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, {
+					cache: { enabled: false },
+				})
+				expect(blocked).toStrictEqual(plain)
+				expect(scratch.read('tmp/cache')).toBe('a file where the cache directory belongs')
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it.each([0, 1.5])('refuses the cache limit %s while the cache is off', async (limit) => {
+		await expect(
+			scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, { cache: { enabled: false, limit } }),
+		).rejects.toThrow('positive integer')
+	})
+
+	it(
+		'returns the real result and stores the entry under a root relative to the working directory',
+		{ timeout: 60_000 },
+		async () => {
+			mkdirSync(WORKSPACE_TMP, { recursive: true })
+			const scratch = createScratch({ parent: WORKSPACE_TMP, prefix: 'cache-' })
+			try {
+				const root = relative(process.cwd(), scratch.path)
+				const result = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, {
+					cache: { root, enabled: true, environment: {} },
+				})
+				expect(result.findings).toStrictEqual([])
+				expect(scratch.names('tmp/cache/tla')).toHaveLength(1)
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it(
+		'ignores a stored entry and writes nothing while the real process environment names a release event',
+		{ timeout: 60_000 },
+		async () => {
+			mkdirSync(WORKSPACE_TMP, { recursive: true })
+			const scratch = createScratch({ parent: WORKSPACE_TMP, prefix: 'cache-' })
+			const previous = Object.entries(process.env).filter(
+				([name]) => name === 'npm_lifecycle_event',
+			)
+			try {
+				const cache = { root: scratch.path, enabled: true, environment: {} }
+				const first = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, { cache })
+				const [name] = scratch.names('tmp/cache/tla')
+				const key = requireValue(name).slice(0, -'.json'.length)
+				const planted = JSON.stringify({ key, ...first, generated: 999_999 })
+				scratch.write(`tmp/cache/tla/${key}.json`, planted)
+				process.env['npm_lifecycle_event'] = 'publish'
+				const result = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, { cache })
+				expect(result).toStrictEqual(first)
+				expect(scratch.names('tmp/cache/tla')).toStrictEqual([`${key}.json`])
+				expect(scratch.read(`tmp/cache/tla/${key}.json`)).toBe(planted)
+			} finally {
+				Reflect.deleteProperty(process.env, 'npm_lifecycle_event')
+				Object.assign(process.env, Object.fromEntries(previous))
+				scratch.destroy()
+			}
+		},
+	)
+
+	it(
+		'ignores a stored entry in the source layout with ORKESTREL_TEST_CACHE set and enabled omitted',
+		{ timeout: 60_000 },
+		async () => {
+			mkdirSync(WORKSPACE_TMP, { recursive: true })
+			const scratch = createScratch({ parent: WORKSPACE_TMP, prefix: 'cache-' })
+			try {
+				const first = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, {
+					cache: { root: scratch.path, enabled: true, environment: {} },
+				})
+				const [name] = scratch.names('tmp/cache/tla')
+				const key = requireValue(name).slice(0, -'.json'.length)
+				const planted = JSON.stringify({ key, ...first, generated: 999_999 })
+				scratch.write(`tmp/cache/tla/${key}.json`, planted)
+				const result = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, {
+					cache: { root: scratch.path, environment: { ORKESTREL_TEST_CACHE: '1' } },
+				})
+				expect(result).toStrictEqual(first)
+				expect(scratch.names('tmp/cache/tla')).toStrictEqual([`${key}.json`])
+				expect(scratch.read(`tmp/cache/tla/${key}.json`)).toBe(planted)
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it(
+		'stores no entry for a zero-finding case with no planted controls, rescans it, and ignores a planted entry',
+		{ timeout: 60_000 },
+		async () => {
+			mkdirSync(WORKSPACE_TMP, { recursive: true })
+			const scratch = createScratch({ parent: WORKSPACE_TMP, prefix: 'cache-' })
+			try {
+				const cache = { root: scratch.path, enabled: true, environment: {} }
+				const bare: TLACase = {
+					name: 'bareCycle',
+					subjects: ['src/a.ts'],
+					deadlock: false,
+					invariants: [],
+					states: 16,
+					controls: [],
+				}
+				const source = CLEAN_SPEC.split('export function validPhase')[0] ?? ''
+				const first = await scanTLA(tla, bare, source, { cache })
+				const second = await scanTLA(tla, bare, source, { cache })
+				expect(first.findings).toStrictEqual([])
+				expect(second).toStrictEqual(first)
+				expect(scratch.has('tmp/cache')).toBe(false)
+
+				const key = requireValue(
+					computeCacheKey({ ...TLA_CACHE_OPTIONS, ...cache }, [
+						source,
+						requireValue(canonicalStringify(bare)),
+					]),
+				)
+				const swapped: Record<TLATier, TLATier> = { native: 'canonical', canonical: 'native' }
+				const planted = JSON.stringify({
+					key,
+					...first,
+					tier: swapped[requireValue(first.tier)],
+				})
+				scratch.write(`tmp/cache/tla/${key}.json`, planted)
+				const third = await scanTLA(tla, bare, source, { cache })
+				expect(third.tier).toBe(first.tier)
+				expect(third).toStrictEqual(first)
+				expect(scratch.read(`tmp/cache/tla/${key}.json`)).toBe(planted)
+			} finally {
+				scratch.destroy()
+			}
+		},
+	)
+
+	it(
+		'returns the real result and leaves no temporary file when a directory holds the entry path',
+		{ timeout: 60_000 },
+		async () => {
+			mkdirSync(WORKSPACE_TMP, { recursive: true })
+			const scratch = createScratch({ parent: WORKSPACE_TMP, prefix: 'cache-' })
+			try {
+				const cache = { root: scratch.path, enabled: true, environment: {} }
+				const key = requireValue(
+					computeCacheKey({ ...TLA_CACHE_OPTIONS, ...cache }, [
+						CLEAN_SPEC,
+						requireValue(canonicalStringify(CLEAN_CASE)),
+					]),
+				)
+				scratch.write(`tmp/cache/tla/${key}.json/inner.txt`, 'occupied')
+				const blocked = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, { cache })
+				const plain = await scanTLA(tla, CLEAN_CASE, CLEAN_SPEC, { cache: { enabled: false } })
+				expect(blocked).toStrictEqual(plain)
+				expect(scratch.names('tmp/cache/tla')).toStrictEqual([`${key}.json`])
+			} finally {
+				scratch.destroy()
+			}
 		},
 	)
 })

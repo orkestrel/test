@@ -1,4 +1,5 @@
 import type {
+	CacheOptions,
 	ProgressDisplayMode,
 	ProgressRelation,
 	ProgressScope,
@@ -140,3 +141,51 @@ export const PROGRESS_SCOPES: readonly ProgressScope[] = Object.freeze([
 
 /** Caps the span or drift entries rendered when no explicit limit is given. */
 export const PROGRESS_SPAN_LIMIT = 20
+
+/** Names the environment variable that turns the result cache on when it equals `1`. */
+export const CACHE_ENVIRONMENT = 'ORKESTREL_TEST_CACHE'
+
+/**
+ * Caps the entries kept per cache scope when no explicit limit is given; it must exceed the entries
+ * one run writes, so a run never removes its own entries.
+ */
+export const CACHE_LIMIT = 1_000
+
+/**
+ * Lists the `npm_lifecycle_event` values of a release, under which the result cache never reads or
+ * writes.
+ */
+export const CACHE_LIFECYCLES: readonly string[] = Object.freeze([
+	'prepublishOnly',
+	'prepack',
+	'prepare',
+	'publish',
+])
+
+/**
+ * Caps the files and directories a tool package can hold outside `node_modules`; a larger package
+ * turns the result cache off for the call.
+ */
+export const CACHE_FILE_LIMIT = 16_384
+
+/**
+ * Caps the installed packages one dependency walk can reach; a larger graph turns the result cache
+ * off for the call.
+ */
+export const CACHE_PACKAGE_LIMIT = 512
+
+/** Caps the bytes of one stored cache entry `readCache` reads; a larger entry is a miss. */
+export const CACHE_ENTRY_LIMIT = 1_048_576
+
+/** Names the age in milliseconds past which a cache writer's temporary file counts as abandoned. */
+export const CACHE_STALE_MS = 3_600_000
+
+/**
+ * Configures the result cache `scanTLA` uses, keyed by the installed `tla` engine and the
+ * `TLA_TS_RUNTIME_DIFFERENTIAL` switch it reads.
+ */
+export const TLA_CACHE_OPTIONS: CacheOptions = Object.freeze({
+	scope: 'tla',
+	tools: Object.freeze(['tla']),
+	variables: Object.freeze(['TLA_TS_RUNTIME_DIFFERENTIAL']),
+})
