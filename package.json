@@ -87,15 +87,15 @@
 	"dependencies": {
 		"@orkestrel/console": "^0.0.29",
 		"@orkestrel/contract": "^0.0.32",
-		"@orkestrel/markdown": "^0.0.41",
+		"@orkestrel/markdown": "^0.0.42",
 		"@orkestrel/ndjson": "^0.0.27"
 	},
 	"devDependencies": {
 		"@microsoft/api-extractor": "^7.61.2",
-		"@orkestrel/browser": "^0.0.46",
+		"@orkestrel/browser": "^0.0.47",
 		"@orkestrel/guide": "^0.0.42",
-		"@orkestrel/probe": "^0.0.39",
-		"@orkestrel/reason": "^0.0.31",
+		"@orkestrel/probe": "^0.0.40",
+		"@orkestrel/reason": "^0.0.32",
 		"@orkestrel/scaffold": "^0.0.174",
 		"@types/node": "^26.6.12",
 		"@vitest/browser-playwright": "^5.1.2",
