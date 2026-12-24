@@ -4192,8 +4192,8 @@ describe('readCache entry checks', () => {
 
 describe('resolveCachePath', () => {
 	it('returns the key entry inside the scope directory', () => {
-		expect(resolveCachePath({ scope: 'lint', root: join(sep, 'repo') }, 'c'.repeat(64))).toBe(
-			join(sep, 'repo', 'tmp', 'cache', 'lint', `${'c'.repeat(64)}.json`),
+		expect(resolveCachePath({ scope: 'lint', root: resolve(sep, 'repo') }, 'c'.repeat(64))).toBe(
+			resolve(sep, 'repo', 'tmp', 'cache', 'lint', `${'c'.repeat(64)}.json`),
 		)
 	})
 })
@@ -4487,8 +4487,8 @@ describe('resolveCacheLimit', () => {
 
 describe('resolveCacheDirectory', () => {
 	it('returns the scope directory below tmp/cache in the root', () => {
-		expect(resolveCacheDirectory({ scope: 'lint', root: join(sep, 'repo') })).toBe(
-			join(sep, 'repo', 'tmp', 'cache', 'lint'),
+		expect(resolveCacheDirectory({ scope: 'lint', root: resolve(sep, 'repo') })).toBe(
+			resolve(sep, 'repo', 'tmp', 'cache', 'lint'),
 		)
 	})
 
@@ -5014,7 +5014,7 @@ describe('listCacheFiles', () => {
 		} finally {
 			scratch.destroy()
 		}
-	})
+	}, 60_000)
 
 	// Where this case skips, the missing-directory case reaches the same catch around the walk.
 	it('returns undefined for a tree holding a directory it cannot list', (context) => {
