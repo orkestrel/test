@@ -164,16 +164,19 @@ export interface SettleOptions extends WaitOptions {
 }
 
 /**
- * Represents the animations running on one element and its subtree, split by whether each one ends.
+ * Represents the clock-driven animations running on one element and its subtree, split by whether
+ * each one ends.
  *
  * @remarks
  * An animation counts as endless when its effect declares infinite iterations. A paused, an idle,
- * and a finished animation are at rest, so neither list holds one.
+ * and a finished animation are at rest, and an animation whose timeline is not driven by the clock
+ * — such as a scroll-driven, view-driven, or timeline-less animation — does not advance on time,
+ * so neither list holds one.
  */
 export interface AnimationResult {
-	/** Lists the running animations that end, the ones `waitForAnimations` waits on. */
+	/** Lists the running clock-driven animations that end, the ones `waitForAnimations` waits on. */
 	readonly finite: readonly Animation[]
-	/** Lists the running animations whose effect declares infinite iterations. */
+	/** Lists the running clock-driven animations whose effect declares infinite iterations. */
 	readonly endless: readonly Animation[]
 }
 

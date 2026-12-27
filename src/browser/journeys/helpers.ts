@@ -33,6 +33,7 @@ import { collectFlatAncestors, waitForStability } from '../captures/helpers.js'
 import { build, mount, sendProtocol, waitForFrame } from '../helpers.js'
 import {
 	ACCESSIBLE_ROLES,
+	COLLECTION_ROLES,
 	CONTENT_ROLES,
 	FIELD_ROLES,
 	FOCUSABLE_SELECTOR,
@@ -1935,8 +1936,11 @@ export function readRefusal(first: string, second?: string): string | undefined 
  * Reads one element's rendered text the way a name computation reads it.
  *
  * @param element - The element whose announced words are wanted.
- * @returns The text with every `aria-hidden` descendant and every hidden HTML descendant dropped,
- * and whitespace runs collapsed.
+ * @param omitted - The roles whose nested subtrees contribute no words, read through
+ * {@link readRole} on each ancestor between the text and `element`, `element` itself excluded.
+ * Default: `[]`.
+ * @returns The text with every `aria-hidden` descendant, every hidden HTML descendant, and every
+ * nested descendant under a role in `omitted` dropped, and whitespace runs collapsed.
  *
  * @remarks
  * A glyph marked `aria-hidden` contributes nothing to a name, so a control captioned by an icon
@@ -1944,21 +1948,26 @@ export function readRefusal(first: string, second?: string): string | undefined 
  * description has to compare against the copy a template writes. Reach for `readRows` wherever the
  * subject is what the page paints rather than what it announces: that one keeps the glyph.
  *
+ * When `omitted` names roles, a text node is dropped when any ancestor between that text node and
+ * `element`, excluding `element` itself, resolves through {@link readRole} to a role in `omitted`.
+ * {@link readName} passes {@link COLLECTION_ROLES} at its content step alone so a nested collection
+ * adds no words to the enclosing element's name.
+ *
  * Where the element renders, a text node held by an HTML element is dropped when that element's
- * computed `visibility` is not `visible`, or when it or an HTML ancestor below the element computes
+ * computed `visibility` is not `visible`, or when it or an HTML ancestor under `element` computes
  * `display: none`. So a closed menu's items join no name, and the `hidden` attribute is read through
  * the `display: none` it computes. The reading is the computed style rather than the box, so a
  * `display: contents` element and a `slot` keep their words. Text inside SVG reads in full, because
  * the browser does not apply an SVG element's `display: none` to the name. An element that does not
- * render itself keeps every word outside an `aria-hidden` subtree, because the name computation
- * reads a hidden node that `aria-labelledby` names directly as a whole.
+ * render itself keeps every word outside an `aria-hidden` subtree and outside `omitted` roles,
+ * because the name computation reads a hidden node that `aria-labelledby` names directly as a whole.
  *
  * @example
  * ```ts
  * readText(requireValue(container.querySelector('button'))) // 'Save'
  * ```
  */
-export function readText(element: Element): string {
+export function readText(element: Element, omitted: readonly string[] = []): string {
 	const shown = isRendered(element) && getComputedStyle(element).visibility === 'visible'
 	const parts: string[] = []
 	const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT)
@@ -1967,15 +1976,25 @@ export function readText(element: Element): string {
 		if (node === null) break
 		const owner = node.parentElement
 		if (owner === null || owner.closest('[aria-hidden="true"]') !== null) continue
+		const ancestors =
+			owner === element
+				? []
+				: [owner, ...collectFlatAncestors(owner, element)].filter((current) => current !== element)
+		if (
+			omitted.length > 0 &&
+			ancestors.some((current) => {
+				const role = readRole(current)
+				return role !== undefined && omitted.includes(role)
+			})
+		)
+			continue
 		if (
 			shown &&
 			owner instanceof HTMLElement &&
 			(getComputedStyle(owner).visibility !== 'visible' ||
-				[owner, ...collectFlatAncestors(owner, element)].some(
+				ancestors.some(
 					(current) =>
-						current !== element &&
-						current instanceof HTMLElement &&
-						getComputedStyle(current).display === 'none',
+						current instanceof HTMLElement && getComputedStyle(current).display === 'none',
 				))
 		)
 			continue
@@ -2033,9 +2052,12 @@ export function readRole(element: Element): string | undefined {
  * @remarks
  * The order is the one a browser follows: `aria-labelledby`, then `aria-label`, then a form
  * control's own labels, then an image's `alt`, then the text inside a role {@link CONTENT_ROLES}
- * names, then `title`. A submit, reset, or button input is named by its value, because it renders
- * no text to read. An `aria-labelledby` naming several ids joins their texts in the order the
- * attribute lists them, and an id nothing answers for is skipped rather than fatal.
+ * names, then `title`. The content step passes {@link COLLECTION_ROLES} to {@link readText}, so a
+ * nested collection adds no words to an element named from content; the `aria-labelledby` step and
+ * the label step keep their reading without that filter. A submit, reset, or button input is named
+ * by its value, because it renders no text to read. An `aria-labelledby` naming several ids joins
+ * their texts in the order the attribute lists them, and an id nothing answers for is skipped rather
+ * than fatal.
  *
  * Each step answers only when it has something to say, so a step that carries nothing hands the
  * element to the next one. An image whose `alt` is absent or blank is the case that shows it:
@@ -2079,7 +2101,7 @@ export function readName(element: Element): string {
 	}
 	const role = readRole(element)
 	if (role !== undefined && CONTENT_ROLES.includes(role)) {
-		const text = readText(element)
+		const text = readText(element, COLLECTION_ROLES)
 		if (text.length > 0) return text
 	}
 	return element.getAttribute('title')?.trim() ?? ''
@@ -2352,13 +2374,13 @@ export async function waitForState(
 }
 
 /**
- * Waits until every finite animation on one element and its subtree has stopped moving.
+ * Waits until every finite clock-driven animation on one element and its subtree has stopped moving.
  *
  * @param element - The element whose own animations and descendants' animations to wait on.
  * @param options - The time bounds and the abort signal.
- * @returns A promise resolving after every finite animation has stopped running.
- * @throws An `Error` when the element is not in a document, when a bound is invalid, or when an
- * animation is still running at the budget; or the abort reason.
+ * @returns A promise resolving after every finite clock-driven animation has stopped running.
+ * @throws An `Error` when the element is not in a document, when a bound is invalid, or when a
+ * finite clock-driven animation is still running at the budget; or the abort reason.
  *
  * @remarks
  * A reading taken while paint is moving reports an interpolated frame — a `background-color` at a
@@ -2369,11 +2391,13 @@ export async function waitForState(
  * the list again after each completion or cancellation, so an animation a finishing one starts is
  * waited on too.
  *
- * Some animations are left out, and each exclusion is a decision rather than an oversight. An animation
- * whose effect declares infinite iterations never finishes, so a spinner that runs forever is a
- * finding about the reading rather than a wait to lengthen. A finished animation filling its target
- * stays in the list a browser reports and is already at rest. A paused animation is at rest too,
- * and nothing here resumes it.
+ * Some animations are left out, and each exclusion is a decision rather than an oversight. An
+ * animation whose effect declares infinite iterations never finishes, so a spinner that runs forever
+ * is a finding about the reading rather than a wait to lengthen. An animation whose timeline has no
+ * numeric `currentTime` — a scroll-driven, view-driven, or timeline-less animation — does not
+ * advance on the clock, so it stays at rest until scroll or script moves it. A finished animation
+ * filling its target stays in the list a browser reports and is already at rest. A paused animation
+ * is at rest too, and nothing here resumes it.
  *
  * The bounds are the wait family's, validated the same way. Default budget: `1000` milliseconds.
  * The interval is validated for consistency with the family and is not used, because this parks on
@@ -2437,53 +2461,61 @@ export async function waitForAnimations(element: Element, options?: WaitOptions)
 }
 
 /**
- * Reads the animations running on one element and its subtree, split by whether each one ends.
+ * Reads the clock-driven animations running on one element and its subtree, split by whether each
+ * one ends.
  *
  * @param element - The element whose own animations and descendants' animations to read.
- * @returns The running animations that end, and the running animations whose effect declares
- * infinite iterations.
+ * @returns The running clock-driven animations that end, and the running clock-driven animations
+ * whose effect declares infinite iterations.
  *
  * @remarks
  * The split is the one {@link waitForAnimations} waits by: it waits on `finite` and leaves
- * `endless` running. A paused, an idle, and a finished animation are at rest, so neither
- * list holds one. A detached element runs no animation and reads as two empty lists.
+ * `endless` running. An animation is kept when its `playState` is `running` and its timeline's
+ * `currentTime` is a number, which holds for a clock timeline in the page and in a child frame
+ * alike and excludes scroll-driven, view-driven, and timeline-less animations. A paused, an idle,
+ * and a finished animation are at rest, so neither list holds one. A detached element runs no
+ * animation and reads as two empty lists.
  *
  * @example
  * ```ts
- * readAnimations(document.documentElement).finite.length // 0 once every transition has settled
+ * readAnimations(document.documentElement).finite.length // 0 after every transition has settled
  * ```
  */
 export function readAnimations(element: Element): AnimationResult {
-	const running = element
+	const active = element
 		.getAnimations({ subtree: true })
-		.filter((animation) => animation.playState === 'running')
+		.filter(
+			(animation) => animation.playState === 'running' && isNumber(animation.timeline?.currentTime),
+		)
 	return {
-		finite: running.filter((animation) =>
+		finite: active.filter((animation) =>
 			Number.isFinite(animation.effect?.getTiming().iterations ?? 1),
 		),
-		endless: running.filter(
+		endless: active.filter(
 			(animation) => !Number.isFinite(animation.effect?.getTiming().iterations ?? 1),
 		),
 	}
 }
 
 /**
- * Settles the page for one capture: parks the pointer, waits out every finite animation, and holds
- * each endless animation at its first frame.
+ * Settles the page for one capture: parks the pointer, waits out every finite clock-driven
+ * animation, and holds each endless clock-driven animation at its first frame.
  *
  * @param options - The time bounds of the wait, its abort signal, and whether the pointer parks.
  * @returns A promise resolving, after the listeners a finished animation's end event reaches have
  * run, to the resume: a function that sets every held animation running again.
  * @throws Thrown when the pointer cannot park, as {@link parkPointer} raises it, and when a finite
- * animation is still running at the budget, as {@link waitForAnimations} raises it. An aborted wait
- * rejects with the signal's reason.
+ * clock-driven animation is still running at the budget, as {@link waitForAnimations} raises it. An
+ * aborted wait rejects with the signal's reason.
  *
  * @remarks
  * A pointer left over a control paints that control's hover, and a transition still running paints
- * a fill between two states, so neither is a state the interface rests in. An endless animation, a
- * spinner or a placeholder shimmer, stands at a different phase in every frame unless it is held at
- * the same one, so each is paused at its first frame. Call the resume after the frame is shot; a
- * capture that throws still owes it, so call it from a `finally` block.
+ * a fill between two states, so neither is a state the interface rests in. An endless clock-driven
+ * animation, a spinner or a placeholder shimmer, stands at a different phase in every frame unless
+ * it is held at the same one, so each is paused at its first frame. A scroll-driven or view-driven
+ * animation does not advance on the clock, so it is neither waited on nor paused and stays at the
+ * paint its scroll position puts it at. Call the resume after the frame is shot; a capture that
+ * throws still owes it, so call it from a `finally` block.
  *
  * The settle waits one frame before it reads the animations, so a transition the page starts from
  * an animation-frame callback after the act is running when the wait reads it. The browser

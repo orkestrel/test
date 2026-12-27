@@ -29,20 +29,52 @@ export const ACCESSIBLE_ROLES: readonly string[] = Object.freeze([
  * Names the roles whose accessible name is the text a reader can see inside them.
  *
  * @remarks
- * `readName` reads an element in this list from its own rendered text, after every `aria-hidden`
- * or unrendered descendant is dropped, and falls through to `title` for every other role. Each
- * member is a role ARIA 1.2 names from content; `listitem` is named by its author alone.
+ * `readName` reads an element in this list from its own rendered text, after every `aria-hidden`,
+ * unrendered, or nested {@link COLLECTION_ROLES} subtree is dropped, and falls through to `title`
+ * for every other role. Each member is a role ARIA 1.2 names from content; `listitem` is named by
+ * its author alone.
  */
 export const CONTENT_ROLES: readonly string[] = Object.freeze([
 	'button',
 	'cell',
+	'checkbox',
 	'columnheader',
+	'gridcell',
 	'heading',
 	'link',
+	'menuitem',
+	'menuitemcheckbox',
+	'menuitemradio',
 	'option',
+	'radio',
 	'row',
 	'rowheader',
+	'switch',
 	'tab',
+	'tooltip',
+	'treeitem',
+])
+
+/**
+ * Names the roles whose items carry names of their own, so a name read from content leaves their
+ * words out.
+ *
+ * @remarks
+ * `readName` passes this list to `readText` at its content step alone, so a nested collection such
+ * as an open `menu` inside a `cell` or a nested `group` inside a `treeitem` contributes no words to
+ * the enclosing element's name. The `aria-labelledby` step and the label step omit this list and
+ * keep their reading.
+ */
+export const COLLECTION_ROLES: readonly string[] = Object.freeze([
+	'grid',
+	'group',
+	'listbox',
+	'menu',
+	'menubar',
+	'radiogroup',
+	'tablist',
+	'tree',
+	'treegrid',
 ])
 
 /**

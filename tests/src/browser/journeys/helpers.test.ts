@@ -9,6 +9,7 @@ import {
 	clickAccessible,
 	clickAccessibleWithin,
 	clickDisclosure,
+	COLLECTION_ROLES,
 	collectScrollRegions,
 	collectShadowHosts,
 	collectTabStops,
@@ -3422,6 +3423,16 @@ describe('journey helpers', () => {
 			const container = buildFixture('<div><span aria-hidden="true">*</span></div>')
 			expect(readText(requireValue(container.querySelector('div')))).toBe('')
 		})
+
+		it('omits nested subtrees under listed roles while keeping the element itself', () => {
+			const container = buildFixture(
+				'<div role="menu" id="outer">Own<div role="menu">Nested</div><span>Keep</span></div>',
+			)
+			const outer = requireValue(container.querySelector('#outer'))
+			expect(Object.isFrozen(COLLECTION_ROLES)).toBe(true)
+			expect(readText(outer)).toBe('Own Nested Keep')
+			expect(readText(outer, COLLECTION_ROLES)).toBe('Own Keep')
+		})
 	})
 
 	describe('readRole', () => {
@@ -3824,6 +3835,115 @@ describe('journey helpers', () => {
 			const heading = requireValue(container.querySelector('h2'))
 			expect(readName(heading)).toBe('Notes More Body tail')
 			expect(readName(heading)).toBe((await readAccessibilityNode(heading)).name ?? '')
+		})
+
+		it('names the nine ARIA content roles from content, as the browser computes it', async () => {
+			const container = buildFixture(
+				'<div role="checkbox" id="role-checkbox">Word</div>' +
+					'<div role="grid"><div role="row"><div role="gridcell" id="role-gridcell">Word</div></div></div>' +
+					'<div role="menu"><div role="menuitem" id="role-menuitem">Word</div>' +
+					'<div role="menuitemcheckbox" id="role-menuitemcheckbox">Word</div>' +
+					'<div role="menuitemradio" id="role-menuitemradio">Word</div></div>' +
+					'<div role="radiogroup"><div role="radio" id="role-radio">Word</div></div>' +
+					'<div role="switch" id="role-switch">Word</div>' +
+					'<div role="tooltip" id="role-tooltip">Word</div>' +
+					'<div role="tree"><div role="treeitem" id="role-treeitem">Word</div></div>',
+			)
+			const ids = [
+				'role-checkbox',
+				'role-gridcell',
+				'role-menuitem',
+				'role-menuitemcheckbox',
+				'role-menuitemradio',
+				'role-radio',
+				'role-switch',
+				'role-tooltip',
+				'role-treeitem',
+			]
+			const measured: Array<readonly [string, string, string]> = []
+			for (const id of ids) {
+				const element = requireValue(container.querySelector(`#${id}`))
+				measured.push([id, readName(element), (await readAccessibilityNode(element)).name ?? ''])
+			}
+			expect(measured.map(([id, , browserName]) => [id, browserName])).toStrictEqual(
+				ids.map((id) => [id, 'Word']),
+			)
+			expect(measured.map(([id, name]) => [id, name])).toStrictEqual(
+				measured.map(([id, , browserName]) => [id, browserName]),
+			)
+		})
+
+		it('omits an open nested group from a treeitem name, as the browser computes it', async () => {
+			const container = buildFixture(
+				'<div role="tree"><div role="treeitem" aria-expanded="true" id="tree-parent">Own' +
+					'<div role="group"><div role="treeitem">In</div></div></div></div>',
+			)
+			const branch = requireValue(container.querySelector('#tree-parent'))
+			const expected = (await readAccessibilityNode(branch)).name ?? ''
+			expect(expected).toBe('Own')
+			expect(readName(branch)).toBe(expected)
+		})
+
+		it('omits an open menu from a cell name while keeping a list, as the browser computes it', async () => {
+			const container = buildFixture(
+				'<table><tbody><tr>' +
+					'<td id="cell-menu">Own<div role="menu"><div role="menuitem">In</div></div></td>' +
+					'<td id="cell-list">Own<div role="list"><div role="listitem">In</div></div></td>' +
+					'</tr></tbody></table>',
+			)
+			const menuCell = requireValue(container.querySelector('#cell-menu'))
+			const listCell = requireValue(container.querySelector('#cell-list'))
+			const menuExpected = (await readAccessibilityNode(menuCell)).name ?? ''
+			const listExpected = (await readAccessibilityNode(listCell)).name ?? ''
+			expect(menuExpected).toBe('Own')
+			expect(listExpected).toBe('Own In')
+			expect(readName(menuCell)).toBe(menuExpected)
+			expect(readName(listCell)).toBe(listExpected)
+		})
+
+		it('omits every collection role from a content name while keeping list, region, and tooltip, as the browser computes it', async () => {
+			const omitted = [
+				'grid',
+				'group',
+				'listbox',
+				'menu',
+				'menubar',
+				'radiogroup',
+				'tablist',
+				'tree',
+				'treegrid',
+			]
+			const kept = ['list', 'region', 'tooltip']
+			const container = buildFixture(
+				[...omitted, ...kept]
+					.map(
+						(role) =>
+							`<button type="button" id="nest-${role}">Own<div role="${role}">In</div></button>`,
+					)
+					.join(''),
+			)
+			const measured: Array<readonly [string, string, string]> = []
+			for (const role of [...omitted, ...kept]) {
+				const button = requireValue(container.querySelector(`#nest-${role}`))
+				measured.push([role, readName(button), (await readAccessibilityNode(button)).name ?? ''])
+			}
+			expect(measured.map(([role, , browserName]) => [role, browserName])).toStrictEqual([
+				...omitted.map((role) => [role, 'Own']),
+				...kept.map((role) => [role, 'Own In']),
+			])
+			expect(measured.map(([role, name]) => [role, name])).toStrictEqual(
+				measured.map(([role, , browserName]) => [role, browserName]),
+			)
+		})
+
+		it('keeps nested collection words when naming through aria-labelledby or a label', () => {
+			const container = buildFixture(
+				'<div id="ref-caption">Own<div role="menu">In</div></div>' +
+					'<button type="button" id="ref-target" aria-labelledby="ref-caption">x</button>' +
+					'<label for="lab-field">Own<div role="menu">In</div></label><input id="lab-field">',
+			)
+			expect(readName(requireValue(container.querySelector('#ref-target')))).toBe('Own In')
+			expect(readName(requireValue(container.querySelector('#lab-field')))).toBe('Own In')
 		})
 	})
 
@@ -4242,6 +4362,41 @@ describe('journey helpers', () => {
 			expect(settled).toBeGreaterThan(contrast)
 			expect(readStyle(panel, 'color')).toBe('rgb(0, 0, 0)')
 		})
+
+		it('resolves beside scroll-driven and view-driven animations while still waiting for a transition beside them', async () => {
+			buildStylesheet(
+				'@keyframes settle-scroll { from { opacity: 0.2 } to { opacity: 1 } }' +
+					'@keyframes settle-view { from { opacity: 0.2 } to { opacity: 1 } }' +
+					'.settle-scroller { overflow-y: auto; width: 100px; height: 100px }' +
+					'.settle-track { height: 400px }' +
+					'.settle-scroll-box { width: 40px; height: 40px; animation: settle-scroll linear both; animation-timeline: scroll(nearest) }' +
+					'.settle-view-box { width: 40px; height: 40px; animation: settle-view linear both; animation-timeline: view() }' +
+					'.settle-beside { width: 10px; height: 20px; transition: width 120ms linear }',
+			)
+			const container = buildFixture(
+				'<section class="settle-scroller"><div class="settle-track">' +
+					'<div class="settle-scroll-box"></div><div class="settle-view-box"></div>' +
+					'<div class="settle-beside"></div></div></section>',
+			)
+			const section = requireValue(container.querySelector('section'))
+			const box = requireValue(container.querySelector<HTMLElement>('.settle-beside'))
+			await waitForFrame()
+			expect(section.getAnimations({ subtree: true })).toHaveLength(2)
+			expect(
+				section.getAnimations({ subtree: true }).map((animation) => animation.playState),
+			).toStrictEqual(['running', 'running'])
+
+			await waitForAnimations(section, { budget: 60 })
+			expect(section.getAnimations({ subtree: true })).toHaveLength(2)
+
+			expect(readStyle(box, 'width')).toBe('10px')
+			box.style.width = '200px'
+			expect(section.getAnimations({ subtree: true })).toHaveLength(3)
+
+			await waitForAnimations(section, { budget: 2000 })
+			expect(readPixels(box, 'width')).toBe(200)
+			expect(section.getAnimations({ subtree: true })).toHaveLength(2)
+		})
 	})
 
 	describe('readAnimations', () => {
@@ -4282,6 +4437,55 @@ describe('journey helpers', () => {
 				expect(readAnimations(build('div'))).toStrictEqual({ finite: [], endless: [] })
 			} finally {
 				paused.cancel()
+			}
+		})
+
+		it('leaves out scroll-driven, view-driven, and timeline-less animations while keeping a frame clock animation', async () => {
+			buildStylesheet(
+				'@keyframes read-scroll { from { opacity: 0.2 } to { opacity: 1 } }' +
+					'@keyframes read-view { from { opacity: 0.2 } to { opacity: 1 } }' +
+					'.read-scroller { overflow-y: auto; width: 100px; height: 100px }' +
+					'.read-track { height: 400px }' +
+					'.read-scroll-box { width: 40px; height: 40px; animation: read-scroll linear both; animation-timeline: scroll(nearest) }' +
+					'.read-view-box { width: 40px; height: 40px; animation: read-view linear both; animation-timeline: view() }',
+			)
+			const container = buildFixture(
+				'<section class="read-scroller"><div class="read-track">' +
+					'<div class="read-scroll-box"></div><div class="read-view-box"></div>' +
+					'<div class="read-none"></div></div></section>' +
+					'<iframe title="Framed animation" srcdoc="<style>@keyframes framed-move { from { opacity: 1 } to { opacity: 0.2 } } .framed { animation: framed-move 5000ms linear }</style><div class=framed></div>"></iframe>',
+			)
+			const section = requireValue(container.querySelector('section'))
+			const untimed = requireValue(container.querySelector<HTMLElement>('.read-none'))
+			const frame = requireValue(container.querySelector('iframe'))
+			const framed = requireValue(
+				await retryUntil(
+					'the child frame renders its animated box',
+					() => frame.contentDocument?.querySelector('.framed') ?? undefined,
+					(found) => found !== undefined,
+				),
+			)
+			const detachedTimeline = new Animation(
+				new KeyframeEffect(untimed, { opacity: [1, 0.2] }, { duration: 5000 }),
+				null,
+			)
+			detachedTimeline.play()
+			try {
+				await waitForFrame()
+				const raw = section.getAnimations({ subtree: true })
+				expect(raw).toHaveLength(3)
+				expect(raw.map((animation) => animation.playState)).toStrictEqual([
+					'running',
+					'running',
+					'running',
+				])
+				expect(readAnimations(section)).toStrictEqual({ finite: [], endless: [] })
+				const framedResult = readAnimations(framed)
+				expect(framedResult.finite).toHaveLength(1)
+				expect(framedResult.endless).toHaveLength(0)
+				expect(framedResult.finite[0]?.timeline instanceof DocumentTimeline).toBe(false)
+			} finally {
+				detachedTimeline.cancel()
 			}
 		})
 	})
@@ -4491,6 +4695,35 @@ describe('journey helpers', () => {
 			} finally {
 				await releasePane()
 			}
+		})
+
+		it('leaves a scroll-driven animation painted at its scroll position before and after resume', async () => {
+			buildStylesheet(
+				'@keyframes capture-scroll { from { opacity: 0 } to { opacity: 1 } }' +
+					'.capture-scroller { overflow-y: auto; width: 100px; height: 100px; scrollbar-width: none }' +
+					'.capture-track { height: 300px }' +
+					'.capture-scroll-box { position: sticky; top: 0; width: 40px; height: 40px; background: rgb(0, 0, 255); animation: capture-scroll linear both; animation-timeline: scroll(nearest) }',
+			)
+			const container = buildFixture(
+				'<div class="capture-scroller"><div class="capture-track">' +
+					'<div class="capture-scroll-box"></div></div></div>',
+			)
+			const scroller = requireValue(container.querySelector<HTMLElement>('.capture-scroller'))
+			const box = requireValue(container.querySelector<HTMLElement>('.capture-scroll-box'))
+			scroller.scrollTo({ top: 100, behavior: 'instant' })
+			await waitForFrame()
+			await waitForFrame()
+			const before = Number(readStyle(box, 'opacity'))
+			expect(before).toBeCloseTo(0.5, 1)
+			const resume = await settleCapture({ budget: 100 })
+			try {
+				expect(Number(readStyle(box, 'opacity'))).toBeCloseTo(before, 2)
+				expect(box.getAnimations()[0]?.playState).toBe('running')
+			} finally {
+				resume()
+			}
+			await waitForFrame()
+			expect(Number(readStyle(box, 'opacity'))).toBeCloseTo(before, 2)
 		})
 	})
 
