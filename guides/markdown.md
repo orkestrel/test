@@ -47,23 +47,23 @@ The full node shape and workspace contract, from [`types.ts`](../src/core/types.
 | `LineBreakNode`                 | interface | `{ element }`                                                                                                                                            | Represents a GFM hard line break — two or more trailing spaces before a newline in markdown source, a `br` element in HTML.                                                                                                                                                                                                                                                                      |
 | `LinkNode`                      | interface | `{ element, href, title?, children }`                                                                                                                    | Represents an inline link — `[text](href)`. `children` are the inline nodes of the link text. At render, html's floor removes a refused `href` attribute and the link keeps its text; `htmlToMarkdown` instead stores a refused destination as `''`.                                                                                                                                             |
 | `ImageNode`                     | interface | `{ element, src, title?, children }`                                                                                                                     | Represents an inline image — `![alt](src)`. `children` are the inline nodes of the alternative content and `src` is the image destination.                                                                                                                                                                                                                                                       |
-| `HTMLTagNode`                   | interface | `{ element, value }`                                                                                                                                     | Represents one raw HTML tag, comment, processing instruction, declaration, or CDATA section inside inline content.                                                                                                                                                                                                                                                                               |
+| `HTMLTagNode`                   | interface | `{ element, value }`                                                                                                                                     | Represents one raw HTML tag, comment, processing instruction, declaration, or CDATA section inside inline content. A start tag and its end tag are two nodes with the content between them.                                                                                                                                                                                                      |
 | `InlineNode`                    | type      | `TextRun \| EmphasisNode \| StrikeNode \| CodeSpanNode \| LineBreakNode \| LinkNode \| ImageNode \| HTMLTagNode`                                         | Represents a node that can appear inside inline content (a heading / paragraph / cell / list item / link text).                                                                                                                                                                                                                                                                                  |
 | `HeadingNode`                   | interface | `{ element, level, children }`                                                                                                                           | Represents an ATX heading — `#` … `######`. `level` is 1–6 (the number of leading `#`), `children` the inline content of the heading text.                                                                                                                                                                                                                                                       |
 | `ParagraphNode`                 | interface | `{ element, children }`                                                                                                                                  | Represents a paragraph — a run of non-blank lines that is not another block; `children` its inline content.                                                                                                                                                                                                                                                                                      |
 | `ListItemNode`                  | interface | `{ element, checked?, children }`                                                                                                                        | Represents one item of a `ListNode` — `children` the block content of the item (typically one paragraph, plus any nested list).                                                                                                                                                                                                                                                                  |
-| `ListNode`                      | interface | `{ element, ordered, start, items }`                                                                                                                     | Represents a list — bulleted (`-` / `*` / `+`, `ordered: false`) or numbered (`1.` / `1)`, `ordered: true`). `start` is the first ordinal of an ordered list (usually `1`). Nesting is expressed by a `ListNode` appearing in a `ListItemNode`'s `children`.                                                                                                                                     |
+| `ListNode`                      | interface | `{ element, ordered, start, loose?, items }`                                                                                                             | Represents a list — bulleted (`-` / `*` / `+`, `ordered: false`) or numbered (`1.` / `1)`, `ordered: true`). `start` is the first ordinal of an ordered list (usually `1`). Nesting is expressed by a `ListNode` appearing in a `ListItemNode`'s `children`.                                                                                                                                     |
 | `TableNode`                     | interface | `{ element, header, rows, align }`                                                                                                                       | Represents a GFM table — `header` the inline content of each header cell, `rows` the body rows (each a list of cells, each cell inline content), `align` the per-column alignment from the delimiter row. A short body row is padded with empty cells; an over-long one is truncated to the header's column count.                                                                               |
 | `CodeBlockNode`                 | interface | `{ element, lang?, meta?, code }`                                                                                                                        | Represents a fenced code block — \`\`\`\` \`\`\`lang \`\`\`\`. \`code\` is the verbatim block content (no inner markdown; the closing fence and the trailing newline are stripped), \`lang\` the info-string language tag (the first word after the opening fence), and \`meta\` the rest of the info string; each is absent when the info string holds none.                                    |
 | `BlockquoteNode`                | interface | `{ element, children }`                                                                                                                                  | Represents a blockquote — `>`-prefixed lines; `children` the block content parsed from the de-quoted lines (so quotes nest).                                                                                                                                                                                                                                                                     |
 | `ThematicBreakNode`             | interface | `{ element }`                                                                                                                                            | Represents a thematic break — a horizontal rule (`---` / `***` / `___` on its own line).                                                                                                                                                                                                                                                                                                         |
 | `DefinitionNode`                | interface | `{ element, label, href, title? }`                                                                                                                       | Represents a link reference definition — `[label]: href "title"`. A repeated label keeps its node, and the first definition of a label resolves every reference to it.                                                                                                                                                                                                                           |
-| `HTMLBlockNode`                 | interface | `{ element, value }`                                                                                                                                     | Represents a raw HTML block.                                                                                                                                                                                                                                                                                                                                                                     |
+| `HTMLBlockNode`                 | interface | `{ element, value }`                                                                                                                                     | Represents a raw HTML block. A start tag and its end tag can stand in two blocks with Markdown blocks between them.                                                                                                                                                                                                                                                                              |
 | `BlockNode`                     | type      | `HeadingNode \| ParagraphNode \| ListNode \| TableNode \| CodeBlockNode \| BlockquoteNode \| ThematicBreakNode \| DefinitionNode \| HTMLBlockNode`       | Represents a node that can appear at the block level of a document (or inside a list item / blockquote).                                                                                                                                                                                                                                                                                         |
 | `MarkdownDocument`              | interface | `{ element, children }`                                                                                                                                  | Represents the root of a parsed markdown AST — the ordered block children of the whole document. The value `MarkdownInterface.document` holds.                                                                                                                                                                                                                                                   |
 | `MarkdownNode`                  | type      | `MarkdownDocument \| BlockNode \| ListItemNode \| InlineNode`                                                                                            | Represents any node in a markdown AST — the `MarkdownDocument` root, a `BlockNode`, a `ListItemNode`, or an `InlineNode`. The exhaustive set every projection's `switch` covers.                                                                                                                                                                                                                 |
 | `MarkdownCell`                  | interface | `{ align, inlines }`                                                                                                                                     | Represents one projected table cell — the inline content and alignment of a `th` / `td`.                                                                                                                                                                                                                                                                                                         |
-| `MarkdownProjection`            | interface | `{ blocks, inlines, text, cells, rows }`                                                                                                                 | Represents what one HTML node projects to on the way to markdown — the fold value `htmlToMarkdown` carries up the AST.                                                                                                                                                                                                                                                                           |
+| `MarkdownProjection`            | interface | `{ blocks, inlines, text, cells, rows, slots?, spaced? }`                                                                                                | Represents what one HTML node projects to on the way to markdown — the fold value `htmlToMarkdown` carries up the AST.                                                                                                                                                                                                                                                                           |
 | `MarkdownHandler<TNode, T>`     | type      | `(node: TNode, children: readonly T[]) => T`                                                                                                             | Represents a fold handler for one AST element — receives the node and its children already folded to `T`, and produces the node's own `T`. The building block of a `MarkdownHandlerMap` catamorphism table.                                                                                                                                                                                      |
 | `MarkdownHandlerMap<T>`         | interface | `{ document, heading, paragraph, rule, blockquote, fence, list, entry, table, definition, html, text, emphasis, strike, code, break, link, image, tag }` | Represents the total catamorphism table for `MarkdownInterface.fold` — one `MarkdownHandler` per AST element, keyed by its `element` discriminant. Every key is required: a fold is total over the AST, so there is no element it can skip.                                                                                                                                                      |
 | `MarkdownRewriteHandler`        | type      | `(node: MarkdownNode) => MarkdownNode`                                                                                                                   | Represents a copy-on-write node rewrite applied bottom-up by `MarkdownInterface.map` — receives one node (its own children already rewritten) and returns its replacement (the same node, unchanged, or a new node).                                                                                                                                                                             |
@@ -105,49 +105,57 @@ The full node shape and workspace contract, from [`types.ts`](../src/core/types.
 
 From [`constants.ts`](../src/core/constants.ts).
 
-| Name                        | Kind  | Signature            | Summary                                                                                                        |
-| --------------------------- | ----- | -------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `EMPTY_PROJECTION`          | const | `MarkdownProjection` | Holds the frozen empty HTML-to-markdown projection from which projection factories default every absent field. |
-| `MARKDOWN_MAX_DEPTH`        | const | `64`                 | Caps recursive blockquote and nested list depth when parsing markdown and layout blocks.                       |
-| `MARKDOWN_ENTITY_PATTERN`   | const | `RegExp`             | Matches a decimal, hexadecimal, or named character reference anywhere in a text.                               |
-| `MARKDOWN_ESCAPE_PATTERN`   | const | `RegExp`             | Matches every backslash pair and every character reference in a text.                                          |
-| `DEFAULT_LAYOUT_TAB`        | const | `4`                  | Defines the default column tab-stop width used when expanding leading indentation.                             |
-| `LAYOUT_GUTTER_PATTERN`     | const | `RegExp`             | Matches an inner run of at least two spaces or tabs between visible characters.                                |
-| `LAYOUT_OPERATOR_PATTERN`   | const | `RegExp`             | Matches a whitespace-delimited equals sign, dash, or arrow.                                                    |
-| `LAYOUT_QUANTITY_PATTERN`   | const | `RegExp`             | Matches text that opens with a number after optional parentheses, a sign, and a currency symbol.               |
-| `LAYOUT_NUMERAL_PATTERN`    | const | `RegExp`             | Matches text that opens with a number after an optional sign and currency symbol.                              |
-| `LAYOUT_SENTENCE_PATTERN`   | const | `RegExp`             | Matches a sentence end that more text follows.                                                                 |
-| `HTML_BLOCK_NAMES`          | const | `readonly string[]`  | Lists the element names that open an HTML block of condition `block`.                                          |
-| `HTML_LITERAL_NAMES`        | const | `readonly string[]`  | Lists the element names that open an HTML block of condition `literal`.                                        |
-| `LINK_PARENTHESES_LIMIT`    | const | `32`                 | Caps how deep unescaped parentheses nest in a bare link address.                                               |
-| `LINK_LABEL_LIMIT`          | const | `999`                | Caps the characters between the brackets of a link label.                                                      |
-| `TABLE_PAD_LIMIT`           | const | `524288`             | Caps the empty cells a table adds to its short rows before a further row is refused.                           |
-| `LAYOUT_DEFINITION_PATTERN` | const | `RegExp`             | Matches a link reference definition that stands on one layout line and captures its label and address.         |
-| `LAYOUT_CLAUSE_PATTERN`     | const | `RegExp`             | Matches a sentence end or semicolon that more text follows.                                                    |
-| `LAYOUT_RATIO_PATTERN`      | const | `RegExp`             | Matches text that holds both a digit and a whitespace-delimited slash.                                         |
-| `LAYOUT_CELL_PATTERN`       | const | `RegExp`             | Matches the opening character a delimited header cell can carry.                                               |
-| `LAYOUT_LETTER_PATTERN`     | const | `RegExp`             | Matches text that opens with a Unicode letter.                                                                 |
-| `OUTLINE_BULLET_PATTERN`    | const | `RegExp`             | Matches a bullet outline marker and captures its symbol and content.                                           |
-| `OUTLINE_WRAPPED_PATTERN`   | const | `RegExp`             | Matches a parenthesized or bracketed outline marker and captures its token and content.                        |
-| `OUTLINE_SUFFIXED_PATTERN`  | const | `RegExp`             | Matches an outline marker closed by a period or parenthesis and captures its parts.                            |
-| `DIVISION_HEADER_PATTERN`   | const | `RegExp`             | Matches a numbered part, chapter, section, or appendix line and captures its marker and title.                 |
-| `DOTTED_HEADER_PATTERN`     | const | `RegExp`             | Matches a dotted-number header line and captures its marker and title.                                         |
+| Name                        | Kind  | Signature                                     | Summary                                                                                                        |
+| --------------------------- | ----- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `EMPTY_PROJECTION`          | const | `MarkdownProjection`                          | Holds the frozen empty HTML-to-markdown projection from which projection factories default every absent field. |
+| `MARKDOWN_MAX_DEPTH`        | const | `64`                                          | Caps recursive blockquote and nested list depth when parsing markdown and layout blocks.                       |
+| `MARKDOWN_ENTITY_PATTERN`   | const | `RegExp`                                      | Matches a decimal, hexadecimal, or named character reference anywhere in a text.                               |
+| `MARKDOWN_ESCAPE_PATTERN`   | const | `RegExp`                                      | Matches every backslash pair and every character reference in a text.                                          |
+| `DEFAULT_LAYOUT_TAB`        | const | `4`                                           | Defines the default column tab-stop width used when expanding leading indentation.                             |
+| `LAYOUT_GUTTER_PATTERN`     | const | `RegExp`                                      | Matches an inner run of at least two spaces or tabs between visible characters.                                |
+| `LAYOUT_OPERATOR_PATTERN`   | const | `RegExp`                                      | Matches a whitespace-delimited equals sign, dash, or arrow.                                                    |
+| `LAYOUT_QUANTITY_PATTERN`   | const | `RegExp`                                      | Matches text that opens with a number after optional parentheses, a sign, and a currency symbol.               |
+| `LAYOUT_NUMERAL_PATTERN`    | const | `RegExp`                                      | Matches text that opens with a number after an optional sign and currency symbol.                              |
+| `LAYOUT_SENTENCE_PATTERN`   | const | `RegExp`                                      | Matches a sentence end that more text follows.                                                                 |
+| `HTML_BLOCK_NAMES`          | const | `readonly string[]`                           | Lists the element names that open an HTML block of condition `block`.                                          |
+| `HTML_CARRIED_NAMES`        | const | `readonly string[]`                           | Lists the element names that `htmlToMarkdown` keeps as raw HTML, because Markdown has no syntax for them.      |
+| `HTML_TABLE_NAMES`          | const | `readonly string[]`                           | Lists the element names that hold the rows and columns of a raw table, and no content of their own.            |
+| `HTML_TABLE_HOLDERS`        | const | `Readonly<Record<string, readonly string[]>>` | Lists the elements that can hold each part of a table directly.                                                |
+| `HTML_HEADING_NAMES`        | const | `readonly string[]`                           | Lists the element names of the headings.                                                                       |
+| `HTML_BLOCKLESS_PATTERN`    | const | `RegExp`                                      | Matches the name of an element that holds no Markdown block — a `p`, a heading, or a `ruby`.                   |
+| `HTML_VOID_PATTERN`         | const | `RegExp`                                      | Matches raw HTML that opens with a void element that `htmlToMarkdown` writes as a raw tag.                     |
+| `MARKDOWN_ELEMENTS`         | const | `readonly string[]`                           | Lists the element names that `renderMarkdownHTML` lets `sanitize` keep.                                        |
+| `MARKDOWN_ATTRIBUTES`       | const | `readonly string[]`                           | Lists the attribute names that `renderMarkdownHTML` lets `sanitize` keep.                                      |
+| `HTML_LITERAL_NAMES`        | const | `readonly string[]`                           | Lists the element names that open an HTML block of condition `literal`.                                        |
+| `LINK_PARENTHESES_LIMIT`    | const | `32`                                          | Caps how deep unescaped parentheses nest in a bare link address.                                               |
+| `LINK_LABEL_LIMIT`          | const | `999`                                         | Caps the characters between the brackets of a link label.                                                      |
+| `TABLE_PAD_LIMIT`           | const | `524288`                                      | Caps the empty cells a table adds to its short rows before a further row is refused.                           |
+| `LAYOUT_DEFINITION_PATTERN` | const | `RegExp`                                      | Matches a link reference definition that stands on one layout line and captures its label and address.         |
+| `LAYOUT_CLAUSE_PATTERN`     | const | `RegExp`                                      | Matches a sentence end or semicolon that more text follows.                                                    |
+| `LAYOUT_RATIO_PATTERN`      | const | `RegExp`                                      | Matches text that holds both a digit and a whitespace-delimited slash.                                         |
+| `LAYOUT_CELL_PATTERN`       | const | `RegExp`                                      | Matches the opening character a delimited header cell can carry.                                               |
+| `LAYOUT_LETTER_PATTERN`     | const | `RegExp`                                      | Matches text that opens with a Unicode letter.                                                                 |
+| `OUTLINE_BULLET_PATTERN`    | const | `RegExp`                                      | Matches a bullet outline marker and captures its symbol and content.                                           |
+| `OUTLINE_WRAPPED_PATTERN`   | const | `RegExp`                                      | Matches a parenthesized or bracketed outline marker and captures its token and content.                        |
+| `OUTLINE_SUFFIXED_PATTERN`  | const | `RegExp`                                      | Matches an outline marker closed by a period or parenthesis and captures its parts.                            |
+| `DIVISION_HEADER_PATTERN`   | const | `RegExp`                                      | Matches a numbered part, chapter, section, or appendix line and captures its marker and title.                 |
+| `DOTTED_HEADER_PATTERN`     | const | `RegExp`                                      | Matches a dotted-number header line and captures its marker and title.                                         |
 
 ### Parsers
 
 The block/inline parsing pipeline, from [`parsers.ts`](../src/core/parsers.ts) — the orchestration `parseMarkdown` composes out of `helpers.ts`'s pure scanning leaves. `parseBlocks` is the recursive spine; each parser is exported and independently testable. The construct scanners it composes (`collectTable` / `collectList`) are leaves and live in [`helpers.ts`](../src/core/helpers.ts) with the other scanners; each calls back into the preceding phase entry, so the two files are mutually recursive by design.
 
-| Name                      | Kind     | Signature                                                                                                                                                                                                              | Summary                                                                                                                                                                                                                                                      |
-| ------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `parseBlocks`             | function | `(lines: readonly MarkdownSource[], depth: number, spans?: Map<MarkdownNode, MarkdownSpan>, end?: number, definitions?: Map<string, LinkResource>, tasks?: Map<InlineNode[], MarkdownSource>) => readonly BlockNode[]` | Parses a run of markdown lines into a block AST, recursing into nested blockquotes, list items, and depth-capped degrade paragraphs.                                                                                                                         |
-| `parseMarkdown`           | function | `(markdown: string) => MarkdownDocument`                                                                                                                                                                               | Parses a markdown string into a typed `MarkdownDocument` AST through the block phase — the document half of what `parseMarkdownProvenance` returns. Malformed markdown degrades to literal text, so the parse never throws.                                  |
-| `parseMarkdownProvenance` | function | `(markdown: string) => MarkdownParseResult`                                                                                                                                                                            | Parses a markdown string into a document and its original-source spans. Malformed markdown degrades to literal text, so the parse never throws.                                                                                                              |
-| `parseInline`             | function | `(text: string) => readonly InlineNode[]`                                                                                                                                                                              | Parses inline markdown text (emphasis, struck text, code spans, links, images, and hard breaks) into inline AST nodes, coalescing adjacent text runs and reading no block structure. Malformed markdown degrades to literal text, so the parse never throws. |
-| `parseFence`              | function | `(text: string) => FenceBlock \| undefined`                                                                                                                                                                            | Parses a whole string as a single closed fenced code block, rejecting surrounding non-blank lines, unclosed fences, and 4-space or tab-indented fence lines.                                                                                                 |
-| `parseLayoutBlocks`       | function | `(lines: readonly MarkdownSource[], depth: number, tab?: number, spans?: Map<LayoutTreeNode, MarkdownSpan>) => readonly LayoutNode[]`                                                                                  | Parses a slice of layout line sources into structured `LayoutNode` blocks with section hierarchy, nested outlines, tables, cards, key-value pairs, stacked declarations, verbatim code, quotes, thematic breaks, and unwrapped flowing paragraphs.           |
-| `parseLayout`             | function | `(text: string, options?: LayoutOptions) => LayoutDocument`                                                                                                                                                            | Parses a plain-text or PDF-extracted document into a structured `LayoutDocument` AST without building provenance maps.                                                                                                                                       |
-| `parseLayoutProvenance`   | function | `(text: string, options?: LayoutOptions) => LayoutParseResult`                                                                                                                                                         | Parses a plain-text or PDF-extracted document into a `LayoutDocument` paired with a UTF-16 `MarkdownSpan` provenance map covering the document and every structural node inside it.                                                                          |
-| `parseCSVLayout`          | function | `(input: string, options?: CSVLayoutOptions) => CSVLayoutResult \| undefined`                                                                                                                                          | Parses a delimited input string (CSV, TSV, or semicolon) into a `LayoutTable` with exact UTF-16 `MarkdownSource` provenance, quarantining ragged rows rather than padding.                                                                                   |
+| Name                      | Kind     | Signature                                                                                                                                                                                                                                                | Summary                                                                                                                                                                                                                                                      |
+| ------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `parseBlocks`             | function | `(lines: readonly MarkdownSource[], depth: number, spans?: Map<MarkdownNode, MarkdownSpan>, end?: number, definitions?: Map<string, LinkResource>, tasks?: Map<InlineNode[], MarkdownSource>, gaps?: Set<readonly BlockNode[]>) => readonly BlockNode[]` | Parses a run of markdown lines into a block AST, recursing into nested blockquotes, list items, and depth-capped degrade paragraphs.                                                                                                                         |
+| `parseMarkdown`           | function | `(markdown: string) => MarkdownDocument`                                                                                                                                                                                                                 | Parses a markdown string into a typed `MarkdownDocument` AST through the block phase — the document half of what `parseMarkdownProvenance` returns. Malformed markdown degrades to literal text, so the parse never throws.                                  |
+| `parseMarkdownProvenance` | function | `(markdown: string) => MarkdownParseResult`                                                                                                                                                                                                              | Parses a markdown string into a document and its original-source spans. Malformed markdown degrades to literal text, so the parse never throws.                                                                                                              |
+| `parseInline`             | function | `(text: string) => readonly InlineNode[]`                                                                                                                                                                                                                | Parses inline markdown text (emphasis, struck text, code spans, links, images, and hard breaks) into inline AST nodes, coalescing adjacent text runs and reading no block structure. Malformed markdown degrades to literal text, so the parse never throws. |
+| `parseFence`              | function | `(text: string) => FenceBlock \| undefined`                                                                                                                                                                                                              | Parses a whole string as a single closed fenced code block, rejecting surrounding non-blank lines, unclosed fences, and 4-space or tab-indented fence lines.                                                                                                 |
+| `parseLayoutBlocks`       | function | `(lines: readonly MarkdownSource[], depth: number, tab?: number, spans?: Map<LayoutTreeNode, MarkdownSpan>) => readonly LayoutNode[]`                                                                                                                    | Parses a slice of layout line sources into structured `LayoutNode` blocks with section hierarchy, nested outlines, tables, cards, key-value pairs, stacked declarations, verbatim code, quotes, thematic breaks, and unwrapped flowing paragraphs.           |
+| `parseLayout`             | function | `(text: string, options?: LayoutOptions) => LayoutDocument`                                                                                                                                                                                              | Parses a plain-text or PDF-extracted document into a structured `LayoutDocument` AST without building provenance maps.                                                                                                                                       |
+| `parseLayoutProvenance`   | function | `(text: string, options?: LayoutOptions) => LayoutParseResult`                                                                                                                                                                                           | Parses a plain-text or PDF-extracted document into a `LayoutDocument` paired with a UTF-16 `MarkdownSpan` provenance map covering the document and every structural node inside it.                                                                          |
+| `parseCSVLayout`          | function | `(input: string, options?: CSVLayoutOptions) => CSVLayoutResult \| undefined`                                                                                                                                                                            | Parses a delimited input string (CSV, TSV, or semicolon) into a `LayoutTable` with exact UTF-16 `MarkdownSource` provenance, quarantining ragged rows rather than padding.                                                                                   |
 
 ### Helpers
 
@@ -215,10 +223,12 @@ Pure, total leaves from [`helpers.ts`](../src/core/helpers.ts) — the line and 
 | `htmlToMarkdown`                  | function | `(node: HTMLNode) => MarkdownDocument`                                                                                                                                                                                                                               | Projects an `@orkestrel/html` `HTMLNode` into a `MarkdownDocument` — the HTML→markdown direction, and the inverse of `markdownToHTML`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `createProjection`                | function | `(parts?: Partial<MarkdownProjection>) => MarkdownProjection`                                                                                                                                                                                                        | Builds an HTML-to-markdown projection with absent fields defaulted from `EMPTY_PROJECTION` and the block/inline exclusivity invariant enforced.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `trimInlines`                     | function | `(nodes: readonly InlineNode[]) => readonly InlineNode[]`                                                                                                                                                                                                            | Trims the whitespace at the two ends of an inline run — the leading whitespace of a leading text node and the trailing whitespace of a trailing one — dropping either node when nothing survives.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `normalizeInlines`                | function | `(nodes: readonly InlineNode[], breaks: boolean) => readonly InlineNode[]`                                                                                                                                                                                           | Reduces an inline run to the shape markdown can actually write back: adjacent text coalesced, empty text dropped, and every hard break either kept as a real line ending or spent as a space.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `normalizeInlines`                | function | `(nodes: readonly InlineNode[], breaks: boolean) => readonly InlineNode[]`                                                                                                                                                                                           | Reduces an inline run to the shape markdown can actually write back: adjacent text coalesced, empty text dropped, ASCII white space collapsed as HTML reads it, and every hard break either kept as a real line ending or written as a raw `<br>`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `mergeProjections`                | function | `(children: readonly MarkdownProjection[]) => MarkdownProjection`                                                                                                                                                                                                    | Combines the projections of one node's children into the projection of that node — the single place inline runs become paragraphs, so no ancestor has to decide it twice.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `projectHTMLLeaf`                 | function | `(leaf: CommentNode \| DoctypeNode \| HTMLTextNode) => MarkdownProjection`                                                                                                                                                                                           | Projects one HTML leaf — a text node, a comment, or a doctype — to its `MarkdownProjection`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `projectHTMLNode`                 | function | `(node: ElementNode \| HTMLDocument, children: readonly MarkdownProjection[]) => MarkdownProjection`                                                                                                                                                                 | Projects one HTML container — the document root or an element — from its children's already-computed projections. The element mapping, and the only place that decides what an HTML tag becomes in markdown.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `projectHTMLElement`              | function | `(node: ElementNode, children: readonly MarkdownProjection[]) => MarkdownProjection`                                                                                                                                                                                 | Projects one HTML element from its children's projections, by the element mapping that `projectHTMLNode` documents.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `collectTableSlots`               | function | `(element: ElementNode, children: readonly MarkdownProjection[]) => ReadonlyArray<readonly [element: ElementNode, cell: MarkdownCell]>`                                                                                                                              | Pairs each table cell under an element with the cell that its handler gave.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `projectionToBlocks`              | function | `(projection: MarkdownProjection) => readonly BlockNode[]`                                                                                                                                                                                                           | Reads a projection as block content — the view a document, a blockquote, and a list item each need.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `projectionToInlines`             | function | `(projection: MarkdownProjection) => readonly InlineNode[]`                                                                                                                                                                                                          | Reads a projection as inline content — the view a link, an emphasis, and a table cell each need.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `walkMarkdownNodes`               | function | `(node: MarkdownNode) => Generator<MarkdownNode>`                                                                                                                                                                                                                    | Walks a `MarkdownNode` depth-first, pre-order, root-inclusive — yields the node itself, then recurses into its children (block children, list items, image/link inline children, table header/row cells' inline nodes) in walk order.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -235,8 +245,8 @@ The iterative engines compose these node and scan operations. Child results are 
 
 | Name                           | Kind     | Signature                                                                                                                                                                                                                                                                | Summary                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `projectMarkdownNode`          | function | `(current: MarkdownNode, children: ReadonlyArray<HTMLNode \| undefined>) => HTMLNode \| undefined`                                                                                                                                                                       | Projects one markdown node from its already projected children.                                                                                                                                                                                                                                                                          |
-| `renderMarkdownNode`           | function | `(current: MarkdownNode, children: readonly string[], literal: string, emphasis: number, alternateList?: boolean, strike?: number) => string`                                                                                                                            | Renders one markdown node from its rendered children and escaped literal text.                                                                                                                                                                                                                                                           |
+| `projectMarkdownNode`          | function | `(current: MarkdownNode, children: ReadonlyArray<HTMLNode \| undefined>, depth?: number, linked?: boolean) => HTMLNode \| undefined`                                                                                                                                     | Projects one markdown node from its already projected children.                                                                                                                                                                                                                                                                          |
+| `renderMarkdownNode`           | function | `(current: MarkdownNode, children: readonly string[], literal: string, emphasis: number, alternateList?: boolean, strike?: number, loose?: boolean) => string`                                                                                                           | Renders one markdown node from its rendered children and escaped literal text.                                                                                                                                                                                                                                                           |
 | `foldMarkdownNode`             | function | `<T>(node: MarkdownNode, handlers: MarkdownHandlerMap<T>, children: readonly T[]) => T`                                                                                                                                                                                  | Dispatches one markdown node and its folded children to the matching handler.                                                                                                                                                                                                                                                            |
 | `rebuildMarkdownNode`          | function | `(current: MarkdownNode, children: readonly MarkdownNode[]) => MarkdownNode`                                                                                                                                                                                             | Rebuilds one markdown node when accepted child replacements change its identity.                                                                                                                                                                                                                                                         |
 | `rebuildMarkdownCell`          | function | `(cell: readonly InlineNode[], outputs: Iterator<MarkdownNode, undefined>, pairs: Array<readonly [InlineNode, InlineNode]>) => readonly InlineNode[]`                                                                                                                    | Rebuilds a table cell and records each input and accepted output pair.                                                                                                                                                                                                                                                                   |
@@ -247,8 +257,32 @@ The iterative engines compose these node and scan operations. Child results are 
 | `escapeFenceText`              | function | `(text: string) => string`                                                                                                                                                                                                                                               | Escapes one part of a fence's info string so it parses back to the same text.                                                                                                                                                                                                                                                            |
 | `extractTaskMarker`            | function | `(text: string) => TaskMarkerMatch \| undefined`                                                                                                                                                                                                                         | Extracts the marker of a task item — `[ ]`, `[x]`, or `[X]`, then white space — from the start of a paragraph's text.                                                                                                                                                                                                                    |
 | `matchesTaskItem`              | function | `(item: ListItemNode) => boolean`                                                                                                                                                                                                                                        | Determines whether an item is written as a task item — it holds `checked`, and its first block is a paragraph with content.                                                                                                                                                                                                              |
-| `extractCheckedState`          | function | `(item: ElementNode) => boolean \| undefined`                                                                                                                                                                                                                            | Extracts the state of the checkbox that opens an `li` — directly, in its first `p`, or in a `label`.                                                                                                                                                                                                                                     |
 | `matchesMarkerEdge`            | function | `(node: MarkdownNode \| undefined, last: boolean) => boolean`                                                                                                                                                                                                            | Checks whether the written marker at one end of struck text or of an emphasis faces punctuation that a parsed document can put there, so a letter on its other side keeps it from pairing.                                                                                                                                               |
+| `matchesRemovedTag`            | function | `(tag: HTMLTag) => boolean`                                                                                                                                                                                                                                              | Determines whether a raw tag names an element that `sanitize` removes with its content, so the page shows the tag as text.                                                                                                                                                                                                               |
+| `scanMarkup`                   | function | `(value: string) => ReadonlyArray<HTMLTag \| string> \| undefined`                                                                                                                                                                                                       | Scans raw HTML into its tags and the text between them, in source order.                                                                                                                                                                                                                                                                 |
+| `locateImpliedCloses`          | function | `(name: string, places: ReadonlyMap<string, readonly number[]>) => ReadonlyArray<readonly [place: number, barrier: number \| undefined]>`                                                                                                                                | Locates the open elements that a start tag closes without an end tag, and each one that an element inside it keeps open, by the `IMPLIED_CLOSERS` and `IMPLIED_BARRIERS` of `@orkestrel/html`.                                                                                                                                           |
+| `locateBrowserCloses`          | function | `(name: string, places: ReadonlyMap<string, readonly number[]>) => readonly number[]`                                                                                                                                                                                    | Locates the open elements that a browser closes at a start tag and that `locateImpliedCloses` leaves open.                                                                                                                                                                                                                               |
+| `collectMarkup`                | function | `(nodes: readonly MarkdownNode[], depth?: number, linked?: boolean) => readonly [ pieces: ReadonlyMap<number, ReadonlyArray<HTMLTag \| string>>, levels: readonly number[] ]`                                                                                            | Collects the raw HTML nodes of one parent that reach the page as elements, and how many of those elements stand open before each node.                                                                                                                                                                                                   |
+| `projectMarkdownChildren`      | function | `(nodes: readonly MarkdownNode[], children: ReadonlyArray<HTMLNode \| undefined>, depth?: number, linked?: boolean) => readonly HTMLNode[]`                                                                                                                              | Projects the children of one parent, with each run of raw HTML among them as real elements.                                                                                                                                                                                                                                              |
+| `collapseSpaceWithinLines`     | function | `(text: string) => string`                                                                                                                                                                                                                                               | Collapses each run of ASCII white space as HTML reads it, and keeps one line feed for a run that holds one.                                                                                                                                                                                                                              |
+| `joinInlineLines`              | function | `(nodes: readonly InlineNode[]) => readonly InlineNode[]`                                                                                                                                                                                                                | Rewrites inline content for a place that holds one line: each soft break becomes a space, and each hard break becomes a raw `<br>`, at every depth.                                                                                                                                                                                      |
+| `normalizeBlockInlines`        | function | `(nodes: readonly InlineNode[], breaks: boolean) => readonly InlineNode[]`                                                                                                                                                                                               | Normalizes the inline run of a paragraph or a heading, so its first line never reads as a raw HTML block.                                                                                                                                                                                                                                |
+| `restoreLeadingBreak`          | function | `(nodes: readonly InlineNode[]) => readonly InlineNode[]`                                                                                                                                                                                                                | Restores the hard break that `normalizeBlockInlines` wrote as a raw `<br>`, for a run that opens no block.                                                                                                                                                                                                                               |
+| `mergeCodeAndStrike`           | function | `(nodes: readonly InlineNode[]) => readonly InlineNode[]`                                                                                                                                                                                                                | Joins adjacent code spans, and adjacent struck runs, into one.                                                                                                                                                                                                                                                                           |
+| `mergeVoidTagBlocks`           | function | `(blocks: readonly BlockNode[]) => readonly BlockNode[]`                                                                                                                                                                                                                 | Joins adjacent raw blocks that each hold one void tag into one paragraph, because a page shows them on one line.                                                                                                                                                                                                                         |
+| `inlinesToBlock`               | function | `(nodes: readonly InlineNode[]) => BlockNode \| undefined`                                                                                                                                                                                                               | Reads a bare inline run as the block that holds it: a paragraph, or a raw HTML block for one tag alone.                                                                                                                                                                                                                                  |
+| `flattenVisibleText`           | function | `(node: MarkdownNode) => string`                                                                                                                                                                                                                                         | Concatenates the words of a node without its raw HTML — the plain text a table heuristic and a flattened cell read.                                                                                                                                                                                                                      |
+| `renderStartTag`               | function | `(element: ElementNode) => string`                                                                                                                                                                                                                                       | Renders the start tag of an element, with the attributes a rendered page can carry.                                                                                                                                                                                                                                                      |
+| `renderTightHTML`              | function | `(blocks: readonly BlockNode[]) => string`                                                                                                                                                                                                                               | Renders blocks as HTML text that fits in one raw block, with each paragraph outside a raw element as its inline content alone.                                                                                                                                                                                                           |
+| `tightenItems`                 | function | `(items: readonly ListItemNode[]) => readonly ListItemNode[]`                                                                                                                                                                                                            | Rewrites the items of a tight list so that its raw blocks need no blank line: in each item, the first raw block and every block after it become one raw block.                                                                                                                                                                           |
+| `projectHTMLBlock`             | function | `(element: ElementNode, blocks: readonly BlockNode[], tight: boolean) => readonly BlockNode[]`                                                                                                                                                                           | Projects an element that Markdown has no syntax for as raw HTML around its content.                                                                                                                                                                                                                                                      |
+| `extractCheckbox`              | function | `(blocks: readonly BlockNode[]) => readonly [checked: boolean, blocks: readonly BlockNode[]] \| undefined`                                                                                                                                                               | Extracts the checkbox that opens an item, and the blocks without it.                                                                                                                                                                                                                                                                     |
+| `matchesPlainTable`            | function | `(table: ElementNode) => boolean`                                                                                                                                                                                                                                        | Determines whether a table has the one shape that Markdown writes: a `thead` of one row of `th`, then at most one `tbody` of rows of `td`, every row as wide as the first, and no cell that spans.                                                                                                                                       |
+| `listElements`                 | function | `(node: ElementNode \| HTMLDocument) => readonly ElementNode[]`                                                                                                                                                                                                          | Lists the element children of an HTML node.                                                                                                                                                                                                                                                                                              |
+| `separateBlocks`               | function | `(element: ElementNode \| HTMLDocument, children: readonly MarkdownProjection[]) => readonly MarkdownProjection[]`                                                                                                                                                       | Keeps the content of adjacent block elements apart where each one unwraps to inline content.                                                                                                                                                                                                                                             |
+| `matchesBlockGap`              | function | `(before: BlockNode, after: BlockNode) => boolean`                                                                                                                                                                                                                       | Determines whether a blank line must stand between two blocks of one list item.                                                                                                                                                                                                                                                          |
+| `matchesLooseItem`             | function | `(item: ListItemNode) => boolean`                                                                                                                                                                                                                                        | Determines whether an item makes its list loose — two of its blocks need a blank line between them, as `matchesBlockGap` reports.                                                                                                                                                                                                        |
+| `matchesLooseList`             | function | `(list: ListNode) => boolean`                                                                                                                                                                                                                                            | Determines whether a list is written as a loose list — it holds `loose`, or one of its items makes it loose.                                                                                                                                                                                                                             |
 | `escapeMarkdownText`           | function | `(value: string, bang: boolean, linked?: boolean, closed?: boolean) => string`                                                                                                                                                                                           | Escapes literal text so markdown syntax remains literal when rendered.                                                                                                                                                                                                                                                                   |
 | `renderLinkResource`           | function | `(resource: LinkResource) => string`                                                                                                                                                                                                                                     | Renders a link address and its title so both parse back to the same text.                                                                                                                                                                                                                                                                |
 | `recordMarkdownText`           | function | `(source: MarkdownSource, value: string, start: number, end: number, spans: Map<MarkdownNode, MarkdownSpan> \| undefined, nodes: InlineNode[]) => void`                                                                                                                  | Appends a nonempty text node and optionally records its original source span.                                                                                                                                                                                                                                                            |
@@ -421,7 +455,7 @@ Recursion in the AST is structural, not incidental: a `blockquote`'s `children` 
 
 ### Task items
 
-An `entry` node holds `checked` when its first block is a paragraph that opens with `[ ]`, `[x]`, or `[X]`, then white space and content. The marker is no part of the paragraph's text or span. `renderMarkdownHTML` writes the box as a disabled `input` before the content, in the first `p` when the item holds several blocks. A caller that sanitizes on its own must name `input` in `elements` to keep the box.
+An `entry` node holds `checked` when its first block is a paragraph that opens with `[ ]`, `[x]`, or `[X]`, then white space and content. The marker is no part of the paragraph's text or span. `renderMarkdownHTML` writes the box as a disabled `input` before the content, in the first `p` when the list is loose. A checkbox that marks no item, such as one in a paragraph or alone in its item, is raw HTML in both directions. A caller that sanitizes on its own must name `input` in `elements` to keep the box.
 
 ```ts
 import {
@@ -442,11 +476,38 @@ const page = parseDocument('<ul><li><input type="checkbox" checked> Weigh</li></
 renderMarkdown(htmlToMarkdown(page)) // '- [x] Weigh'
 ```
 
+### Loose and tight lists
+
+A `ListNode` holds `loose: true` when a blank line stands between two of its items, or between two blocks of one item, as section 5.3 of CommonMark 0.31.2 defines it. A tight list holds no `loose`. A blank line inside a nested list, a quote, or a code block counts for that block alone.
+
+- `renderMarkdownHTML` writes each paragraph of a loose list in a `p`, and the paragraphs of a tight list without one.
+- `renderMarkdown` writes one blank line between the items and the blocks of a loose list, and none in a tight list.
+- `htmlToMarkdown` reads a list as loose when a paragraph of an item stands in a `p`. A list of one item that holds one block has no place for the blank line, so it reads as tight.
+
+An item of a tight list can hold several blocks, such as a paragraph and a nested list. Two blocks that read apart only with a blank line between them, such as two paragraphs, make the list loose in every function, whatever the node holds. `matchesLooseItem` reports them.
+
+```ts
+import {
+	htmlToMarkdown,
+	parseMarkdown,
+	renderMarkdown,
+	renderMarkdownHTML,
+} from '@orkestrel/markdown'
+import { parseDocument } from '@orkestrel/html'
+
+renderMarkdownHTML(parseMarkdown('- Weigh\n- Load')) // '<ul><li>Weigh</li><li>Load</li></ul>'
+renderMarkdownHTML(parseMarkdown('- Weigh\n\n- Load'))
+// '<ul><li><p>Weigh</p></li><li><p>Load</p></li></ul>'
+
+const loose = parseDocument('<ul><li><p>Weigh</p></li><li><p>Load</p></li></ul>')
+renderMarkdown(htmlToMarkdown(loose)) // '- Weigh\n\n- Load'
+```
+
 ### Images and hard breaks
 
-An `ImageNode` carries its destination in `src` and its alternative content in `children`, exactly as a `LinkNode` carries `href` and its text — an image is a link that renders its target rather than pointing at it, and giving alt text the same inline children a link's text has means `walk`, `filter`, `map`, `fold`, and `flattenText` reach it without a special case. HTML's `alt` is a flat attribute, so the two directions meet in the middle: `markdownToHTML` writes `alt` from `flattenText`, and `htmlToMarkdown` reads `alt` back into a single text child.
+An `ImageNode` carries its destination in `src` and its alternative content in `children`, exactly as a `LinkNode` carries `href` and its text — an image is a link that renders its target rather than pointing at it, and giving alt text the same inline children a link's text has means `walk`, `filter`, `map`, `fold`, and `flattenText` reach it without a special case. HTML's `alt` is a flat attribute, so the two directions meet in the middle: `markdownToHTML` writes `alt` from `flattenText`, and `htmlToMarkdown` reads `alt` back into a single text child. An `img` with a `width` or a `height` stays raw HTML, because image syntax holds no size.
 
-A syntax hazard comes with each of them. An image is written `![alt](src)`, which is a `!` immediately followed by link syntax — so a `text` node that ends in `!` directly before a link would re-parse as an image it never was, and `renderMarkdown` backslash-escapes exactly that `!` and no other. A hard break is written as two trailing spaces before a newline, which is invisible and fragile: a break at either edge of a run has no line to end, a run of breaks reads as the blank line that would end the paragraph, and adjacent whitespace is eaten by line trimming. `renderMarkdown` writes what the AST holds, so keeping a break writable is the producer's job: `normalizeInlines` is the shared leaf that drops, merges, and trims breaks into the one shape markdown can carry, and spends a break as the space it stood for wherever the target is a single line (a heading, a table cell). The inbound projection runs every inline run through it for exactly that reason.
+A syntax hazard comes with each of them. An image is written `![alt](src)`, which is a `!` immediately followed by link syntax — so a `text` node that ends in `!` directly before a link would re-parse as an image it never was, and `renderMarkdown` backslash-escapes exactly that `!` and no other. A hard break is written as two trailing spaces before a newline, which is invisible and fragile: a break at either edge of a run has no line to end, a run of breaks reads as the blank line that would end the paragraph, and adjacent whitespace is eaten by line trimming. `renderMarkdown` writes what the AST holds, so keeping a break writable is the producer's job: `normalizeInlines` is the shared leaf that trims breaks into the one shape markdown can carry. In a run of breaks the first one ends the line, and each later one is a raw `<br>`. Where the target is a single line (a table cell, or a heading of level 3 to 6), every break is a raw `<br>` and every line feed is a space. The inbound projection runs every inline run through it for exactly that reason.
 
 ### Alignment and absence
 
@@ -649,16 +710,27 @@ There is one URL floor here, and markdown does not own it. `@orkestrel/html` own
 
 ```text
 markdownToHTML(node) → new HTML(document).sanitize({
-  attributes: [...SAFE_ATTRIBUTES, 'src'],
-  elements: [...SAFE_ELEMENTS, 'input'],
+  attributes: MARKDOWN_ATTRIBUTES,
+  elements: MARKDOWN_ELEMENTS,
 }) → renderHTML(document)
 ```
 
-Only the middle step judges anything. `markdownToHTML` is deliberately inert: it leaves text literal and destinations unsanitized so that the projection stays a pure AST-to-AST mapping and a caller who wants a different policy can supply one. `markdownToHTML` projects only markdown's own node shapes — headings, paragraphs, links, images, emphasis, struck text, code, tables, and the rest — and never an `UNSAFE_ELEMENTS` tag such as `script`, the case the following fence exercises, except the `input` of a task item: raw HTML written in markdown source is an `html` node, which projects to a `p` element that holds one text node, or a `tag` node, which projects to a text node, so it reaches the output escaped rather than as an element. html's `UNSAFE_ELEMENTS` removal therefore has nothing else to judge in this pipeline; what actually judges the projection's output is html's attribute floor, whose full refusal list — the always-stripped attributes and the hard-banned schemes — is [`guides/html.md`](./html.md)'s to state. The following fence shows one member of that floor: a `javascript:` destination stripped from a link's `href` and from an image's `src` while the element and its remaining content survive. This still runs unconditionally: `renderMarkdownHTML` accepts any `MarkdownNode`, including one a caller constructed by hand, rewrote through `map`, or accepted from elsewhere, so it can never assume its input came from `parseMarkdown` on trusted markdown, and a hand-built node whose destination or attribute is unsafe is still caught at this floor.
+Only the middle step judges anything. `markdownToHTML` is deliberately inert: it leaves text literal, and destinations and the attributes of raw HTML unsanitized, so that the projection stays a pure AST-to-AST mapping and a caller who wants a different policy can supply one. Its document can hold an event handler or a `javascript:` address that the source wrote, so never serialize it for a browser without `sanitize`. The full refusal list of html's floor — the always-stripped attributes, the removed elements, and the hard-banned schemes — is [`guides/html.md`](./html.md)'s to state. It runs unconditionally: `renderMarkdownHTML` accepts any `MarkdownNode`, including one a caller constructed by hand, rewrote through `map`, or accepted from elsewhere, so it can never assume its input came from `parseMarkdown` on trusted markdown.
 
-**The element widening: `input`.** The box of a task item is an `input`, which html's `SAFE_ELEMENTS` omits, so `renderMarkdownHTML` names exactly that element. html keeps an `input` only when its type is `checkbox`, and writes it disabled with no attribute but its type and state. An `input` that the source writes as raw HTML is text like every other raw tag, so only the marker of a task item gives a box.
+**Raw HTML reaches the page as elements.** Each raw node is read alone, one time, and each element is built from that reading, so a quote or a comment that one node leaves open takes in no text of another. The tags of the source and the Markdown between them become one tree, so `a <kbd>b</kbd>` shows a key, and a task list between `<details>` and `</details>` shows inside it. `collectMarkup` decides which raw nodes take part. Each other raw node shows as escaped text, and so does the node that holds its partner tag:
 
-**The attribute widening: `src`.** html's `SAFE_ATTRIBUTES` deliberately omits resource `src`, because a sanitized page that keeps its `alt` text and loses its download is the safer default for a general HTML sanitizer. Markdown cannot accept that default — `![alt](src)` is syntax whose entire content is a destination — so `renderMarkdownHTML` widens the attribute allowlist by exactly `src`, and by nothing else. The widening is narrow by construction: `src` is a member of html's `URL_ATTRIBUTES`, so every widened value still goes through `sanitizeURL`, and the hard refusals are not part of the allowlist axis at all and cannot be widened by anyone. A refused image keeps its element and its alt text and loses only the destination.
+- a construct with no end, and a start tag or an end tag with no partner among the nodes of the same parent, so `</li>` closes no item and `<b>` absorbs nothing;
+- a tag of an element that `sanitize` removes with its content, such as `script`, `style`, `iframe`, `svg`, and every form control but a checkbox;
+- a tag of a block element inside a line of text;
+- an `li` outside a raw list, a part of a table outside the element that can hold it, and a raw `a` inside or around another link;
+- a raw table that holds text, a Markdown block, or another table outside a cell, and a raw `p`, heading, or `ruby` around a Markdown block or around raw HTML that shows as text;
+- an element that a browser would close at a tag inside it, such as an `h1` around an `h2`, or a `dt` around a `dt` of another raw node.
+
+A comment, an instruction, a declaration, and a CDATA section of raw HTML write nothing to the page. A cell that a raw table holds without a row is written as it stands, and a browser adds the `tbody` and the `tr` around it.
+
+**The element widening: `input`.** The box of a task item is an `input`, which html's `SAFE_ELEMENTS` omits, so `MARKDOWN_ELEMENTS` adds exactly that element. html keeps an `input` only when its type is `checkbox`, and writes it disabled with no attribute but its type and state. That holds for a checkbox of raw HTML too.
+
+**The attribute widening.** html's `SAFE_ATTRIBUTES` deliberately omits resource `src`, because a sanitized page that keeps its `alt` text and loses its download is the safer default for a general HTML sanitizer. Markdown cannot accept that default — `![alt](src)` is syntax whose entire content is a destination — so `MARKDOWN_ATTRIBUTES` adds `src`. `src` is a member of html's `URL_ATTRIBUTES`, so every widened value still goes through `sanitizeURL`. A refused image keeps its element and its alt text and loses only the destination. The list also adds five attributes that hold a state and no address: `open` of a `details`; `reversed`, `type`, and `value` of an ordered list; and `data-meta`, which holds the rest of a fence's info string. The hard refusals are not part of the allowlist axis at all and cannot be widened by anyone.
 
 ```ts
 import { parseMarkdown, renderMarkdownHTML } from '@orkestrel/markdown'
@@ -694,29 +766,29 @@ const html = renderMarkdownHTML(parseMarkdown(source))
 
 ## `renderMarkdown` round-trip
 
-`renderMarkdown` is the inverse of `parseMarkdown`: for any `MarkdownDocument` produced by `parseMarkdown`, `parseMarkdown(renderMarkdown(doc))` deep-equals `doc`, and `renderMarkdown` is idempotent — `renderMarkdown(parseMarkdown(renderMarkdown(doc))) === renderMarkdown(doc)` — except for emphasis beside other emphasis, struck text beside other struck text, an emphasis two levels inside another whose opening marker stands between two punctuation characters and so can also close, a character that is neither white space nor punctuation beside a nested emphasis, or from a character reference beside an emphasis marker, and a level 2 heading whose last line holds a pipe inside a code span or a raw tag and reads as a one-column table header. It writes every node to one canonical markdown form, never the source's original (possibly variant) spelling:
+`renderMarkdown` is the inverse of `parseMarkdown`: for any `MarkdownDocument` produced by `parseMarkdown`, `parseMarkdown(renderMarkdown(doc))` deep-equals `doc`, and `renderMarkdown` is idempotent — `renderMarkdown(parseMarkdown(renderMarkdown(doc))) === renderMarkdown(doc)` — except for emphasis beside other emphasis inside a third one, struck text beside other struck text, an emphasis two levels inside another whose opening marker stands between two punctuation characters and so can also close, a `U+FEFF` character beside an emphasis marker, and a level 2 heading whose last line holds a pipe inside a code span or a raw tag and reads as a one-column table header. It writes every node to one canonical markdown form, never the source's original (possibly variant) spelling:
 
-| Construct          | Canonical form                                                                                                                                                                                                             |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Emphasis           | One marker family per nesting parity: `*em*` / `**strong**` at even emphasis depth, `_em_` / `__strong__` at odd. See the following paragraph.                                                                             |
-| Struck text        | `~~struck~~`, or `~struck~` inside an odd number of other strikes. A letter beside it is a character reference where the marker faces punctuation, as it is beside an emphasis that a link or struck text opens or closes. |
-| Bulleted list item | `- `, or `* ` for a list that follows another bulleted list or opens an item of a `- ` list. Three spaces open each line of a list before an indented block.                                                               |
-| Ordered list item  | `N. ` — sequential ordinals from the list's `start` to at most `999999999`, or `N) ` for a list that follows another ordered list.                                                                                         |
-| Task item          | `[ ] ` or `[x] ` after the marker of the list. An item whose first block is no paragraph with content gets none.                                                                                                           |
-| Thematic break     | `---`, or `___` as the first child of a list item, regardless of source marker.                                                                                                                                            |
-| Fenced code block  | Backtick fences, widened past any 3+ backtick run already inside the body.                                                                                                                                                 |
-| Blockquote         | `> `-prefixed lines (`>` alone for an otherwise-empty line).                                                                                                                                                               |
-| GFM table          | 1-space-padded cells, `\|`-escaped literal pipes, an explicit alignment delimiter row (bare `---` for a `null` column).                                                                                                    |
-| Link               | `[text](href "title")` — `href` in angle brackets when it holds white space or a control character or opens with `<`. A bare address takes the same form.                                                                  |
-| Definition         | `[label]: href "title"`, with the label as written and four spaces before each later line of it.                                                                                                                           |
-| Image              | `![alt](src)` — `src` escaped exactly like a link `href`, alt written from the image's inline children.                                                                                                                    |
-| Raw HTML           | The value as written; four spaces open a paragraph line that would start a block.                                                                                                                                          |
-| Hard break         | Exactly two spaces then a newline, and only where a line can end (see [Images and hard breaks](#images-and-hard-breaks)).                                                                                                  |
-| Block separation   | Exactly one blank line between top-level blocks; a document with zero blocks renders `''`.                                                                                                                                 |
+| Construct          | Canonical form                                                                                                                                                                                                                                                                                          |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Emphasis           | One marker family per nesting parity: `*em*` / `**strong**` at even emphasis depth, `_em_` / `__strong__` at odd. An emphasis right after another one takes the other family. A letter beside a marker is a character reference where the marker would not pair otherwise. See the following paragraph. |
+| Struck text        | `~~struck~~`, or `~struck~` inside an odd number of other strikes. A letter beside it is a character reference where the marker faces punctuation.                                                                                                                                                      |
+| Bulleted list item | `- `, or `* ` for a list that follows another bulleted list or opens an item of a `- ` list, or `+ ` for a tight list whose hyphens would read as a table. Three spaces open each line of a list before an indented block.                                                                              |
+| Ordered list item  | `N. ` — sequential ordinals from the list's `start` to at most `999999999`, or `N) ` for a list that follows another ordered list.                                                                                                                                                                      |
+| Task item          | `[ ] ` or `[x] ` after the marker of the list. An item whose first block is no paragraph with content gets none.                                                                                                                                                                                        |
+| Thematic break     | `---`, or `___` as the first child of a list item and after another block of a tight item, regardless of source marker.                                                                                                                                                                                 |
+| Fenced code block  | Backtick fences, widened past any 3+ backtick run already inside the body.                                                                                                                                                                                                                              |
+| Blockquote         | `> `-prefixed lines (`>` alone for an otherwise-empty line).                                                                                                                                                                                                                                            |
+| GFM table          | 1-space-padded cells, `\|`-escaped literal pipes, an explicit alignment delimiter row (bare `---` for a `null` column).                                                                                                                                                                                 |
+| Link               | `[text](href "title")` — `href` in angle brackets when it holds white space or a control character or opens with `<`. A bare address takes the same form.                                                                                                                                               |
+| Definition         | `[label]: href "title"`, with the label as written and four spaces before each later line of it.                                                                                                                                                                                                        |
+| Image              | `![alt](src)` — `src` escaped exactly like a link `href`, alt written from the image's inline children.                                                                                                                                                                                                 |
+| Raw HTML           | The value as written; four spaces open a paragraph line that would start a block.                                                                                                                                                                                                                       |
+| Hard break         | Exactly two spaces then a newline, and only where a line can end (see [Images and hard breaks](#images-and-hard-breaks)).                                                                                                                                                                               |
+| Block separation   | Exactly one blank line between top-level blocks, and between the items and the blocks of a loose list; none in a tight list. A document with zero blocks renders `''`.                                                                                                                                  |
 
 Sanitization is not a markdown-writing concern and does not appear in that table. A destination that needed judging was judged earlier — by html's floor on the way out to HTML, or by `htmlToMarkdown` on the way in — so `renderMarkdown` writes what the AST holds and escapes only what re-parsing requires.
 
-**Why emphasis alternates.** A single canonical marker would be canonical and wrong: `**b *c***` closes ambiguously, because three identical markers in a row have more than one reading. Alternating families by nesting parity removes the ambiguity structurally — a nested run never shares a delimiter with the run enclosing it, so `**b _c_**` and `*x _a **c** b_ y*` each have exactly one parse. The form is still canonical in the sense that matters: it is a function of the AST's emphasis depth alone, never of the source's original spelling, so `_a **c** b_` and `*a __c__ b*` both write as `*a __c__ b*` and re-parse to the same tree.
+**Why emphasis alternates.** A single canonical marker would be canonical and wrong: `**b *c***` closes ambiguously, because three identical markers in a row have more than one reading. Alternating families by nesting parity removes the ambiguity structurally — a nested run never shares a delimiter with the run enclosing it, so `**b _c_**` and `*x _a **c** b_ y*` each have exactly one parse. The form is still canonical in the sense that matters: it is a function of the AST alone — the emphasis depth, and whether another emphasis stands right before — never of the source's original spelling, so `_a **c** b_` and `*a __c__ b*` both write as `*a __c__ b*` and re-parse to the same tree.
 
 A `text` node's literal content is backslash-escaped wherever it would otherwise re-parse as different markup (a leading `#`, a leading list marker, a leading `---` run, a literal `*`/`_`/`~`/`` ` ``/`[`/`]`/`<`/`&`, a trailing `!` before a link, text outside a link that reads as a bare address); a heading whose inline text ends in a `#` run (with or without leading whitespace) has that run's first `#` backslash-escaped so it cannot be mistaken for an ATX closing sequence on reparse — the round-trip soundness a parser owes its inverse, so parsing the rendered source returns the document it was rendered from.
 
@@ -737,30 +809,34 @@ This invariant is scoped to documents `parseMarkdown` produced (or an equivalent
 | `text`    | raw subtree text — whitespace uncollapsed, escapes unresolved       | a `code` span, a `pre > code` body               |
 | `cells`   | the cells this node gives an enclosing row                          | a `tr`                                           |
 | `rows`    | the rows this node gives an enclosing table                         | a `table`, through the `thead` / `tbody` between |
+| `spaced`  | `true` when a paragraph of `blocks` stands in a `p`                 | a `ul` or an `ol`, which it makes loose          |
 
 `blocks` and `inlines` are exclusive by construction — `mergeProjections` wraps a pending inline run into a paragraph the moment any sibling contributes a block, at that exact source position — so interleaving is never lost and no ancestor has to decide the same question twice. `projectionToBlocks` and `projectionToInlines` are the two readers, and `createProjection` is the one constructor that enforces the exclusivity invariant.
 
 **The element mapping** is `projectHTMLNode`, and it is the only place that decides what an HTML tag becomes:
 
-| HTML                          | Markdown                                                                                                                                                             |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `h1`–`h6`                     | a heading at that level                                                                                                                                              |
-| `p`, `li`                     | their block content, with a bare inline run wrapped in a paragraph                                                                                                   |
-| `blockquote`                  | a blockquote over that same block view                                                                                                                               |
-| `hr`, `br`                    | a thematic break, a hard break                                                                                                                                       |
-| `del` / `s` / `strike`        | struck text, with its padding outside the markers; one directly inside another adds no node, and one around a block leaves the block alone                           |
-| `strong` / `b`, `em` / `i`    | strong and ordinary emphasis; whitespace padding moves outside the markers, because markdown refuses `* x *`                                                         |
-| `code`                        | a code span, from the raw subtree text with newline runs collapsed to one space                                                                                      |
-| `pre`                         | a code block: verbatim through a first `code` element child (its `language-` class naming the language), else `renderText`                                           |
-| `a`, `img`                    | a link and an image, each destination re-sanitized and each `title` kept; an `a` around another `a` gives its content alone; an `img`'s `alt` becomes one text child |
-| `ul` / `ol`                   | a list, ordered from the tag and numbered from `start`; one item per `li`, so an empty `li` is still an item; an `li` that a checkbox opens is a task item           |
-| `th` / `td`, `tr`, `table`    | a cell (alignment from its `align`), a row, and a GFM table whose header is the first `th`-bearing row                                                               |
-| any `UNSAFE_ELEMENTS` element | nothing at all, text included                                                                                                                                        |
-| anything else                 | unwraps to its children                                                                                                                                              |
+| HTML                                                                                                                   | Markdown                                                                                                                                                                                                                                                          |
+| ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `h1`–`h6`                                                                                                              | a heading at that level; levels 1 and 2 keep their line feeds and hard breaks                                                                                                                                                                                     |
+| `p`, `li`                                                                                                              | their block content, with a bare inline run wrapped in a paragraph                                                                                                                                                                                                |
+| `blockquote`                                                                                                           | a blockquote over that same block view                                                                                                                                                                                                                            |
+| `hr`, `br`                                                                                                             | a thematic break, a hard break; a `br` where no line can end, or after another `br`, is a raw `<br>`                                                                                                                                                              |
+| `del` / `s` / `strike`                                                                                                 | struck text, with its padding outside the markers; one directly inside another adds no node, two side by side are one, and one around a block leaves the block alone                                                                                              |
+| `strong` / `b`, `em` / `i`                                                                                             | strong and ordinary emphasis; whitespace padding moves outside the markers, because markdown refuses `* x *`                                                                                                                                                      |
+| `code`                                                                                                                 | a code span, from the raw subtree text with each white space run that holds a line feed collapsed to one space; two side by side are one                                                                                                                          |
+| `pre`                                                                                                                  | a code block: verbatim through a first `code` element child (its `language-` class naming the language, its `data-meta` the rest of the info string), else `renderText`; a `code` with a `data-meta` and no language stays raw HTML                               |
+| `a`, `img`                                                                                                             | a link and an image, each destination re-sanitized and each `title` kept; an `a` around another `a` gives its content alone; an `img`'s `alt` becomes one text child, and an `img` with a `width` or a `height` is a raw tag                                      |
+| `ul` / `ol`                                                                                                            | a list, ordered from the tag and numbered from `start`; one item per `li`, so an empty `li` is still an item; an `li` that a checkbox opens is a task item; loose when a paragraph of an item stands in a `p`                                                     |
+| `ol` with `reversed`, a letter or Roman `type`, a `start` below 0 or past 9 digits, or an `li` with a `value`          | raw tags for the list and for each `li`, with Markdown between them                                                                                                                                                                                               |
+| `abbr`, `bdo`, `cite`, `dfn`, `ins`, `kbd`, `mark`, `q`, `rp`, `rt`, `ruby`, `samp`, `small`, `sub`, `sup`, `u`, `var` | raw tags around their inline content; raw blocks around block content; a `rt`, `rp`, or `ruby` that no page can hold around its content gives the content alone                                                                                                   |
+| `details`, `summary`, `dl`, `dt`, `dd`, `figure`, `figcaption`                                                         | raw blocks, with Markdown between them; a `summary`, `dt`, `dd`, or `figcaption` of inline content is one raw block; a `dt` or `dd` around another one gives its content alone; in a tight list the blocks of an item from the first raw one on are one raw block |
+| `th` / `td`, `tr`, `table`                                                                                             | a cell (alignment from its `text-align` style or its `align`), a row, and a GFM table whose header is the first `th`-bearing row                                                                                                                                  |
+| any `UNSAFE_ELEMENTS` element                                                                                          | nothing at all, text included, except a checkbox that opens no item, which is a raw `input`                                                                                                                                                                       |
+| anything else                                                                                                          | unwraps to its children                                                                                                                                                                                                                                           |
 
 The `pre`, list, and table rows read their own node rather than only their children's projections, because HTML puts the fact in a position rather than in a value: a `pre` takes its body from its `code` child's raw text, a list takes one item per `li` child, and a `tr` accepts only its own direct cells while a `table` derives the header row from its own source structure.
 
-**The anchor law.** HTML is richer than markdown, so bytes cannot round-trip and the input document is the wrong fixpoint to promise. The right one is the projected AST:
+**The anchor law.** HTML is richer than markdown, so the bytes of every page cannot round-trip and the input document is the wrong fixpoint to promise. The right one is the projected AST:
 
 ```text
 parseMarkdown(renderMarkdown(htmlToMarkdown(x))) deep-equals htmlToMarkdown(x)
@@ -768,19 +844,55 @@ parseMarkdown(renderMarkdown(htmlToMarkdown(x))) deep-equals htmlToMarkdown(x)
 
 Whatever the projection emits, markdown can write it and re-read it as the same tree. That is why the projection normalizes rather than translates literally — whitespace collapsed, edges trimmed, a blank paragraph dropped, a hard break kept only where a line can end, an emphasis's padding moved outside its markers: a shape markdown cannot write back is a shape this projection has no business producing. The law is proved over a corpus with one entry per construct the projection can emit, and again over the whole corpus concatenated into one document.
 
+**The law of a trip.** A tree that `htmlToMarkdown` gives comes back equal from the page that `renderMarkdownHTML` writes for it:
+
+```text
+htmlToMarkdown(parseDocument(renderMarkdownHTML(tree))) deep-equals tree
+```
+
+It holds for a tree of `parseMarkdown` too, unless the source holds one of the shapes in the following list. Such a tree changes on its first trip, and never again.
+
+- A link definition gives its address to each link, and reaches no page.
+- An address that `sanitizeURL` refuses, formatting in the alternative text of an image, and a comment, an instruction, or a declaration do not reach the page. A space in an address becomes `%20`.
+- Raw HTML in another spelling than `renderStartTag` writes, raw HTML that Markdown has syntax for, such as `<b>`, and a raw wrapper such as `<div>` read back as the preceding table states.
+- A raw tag that shows as text reads back as that text.
+- White space from a character reference collapses as HTML reads it. A loose list that holds no paragraph, or one item of one block, reads back as tight.
+- A checkbox beside the paragraph of its item reads back inside that paragraph, as `renderMarkdownHTML` writes a task: `<li><input type="checkbox"><p>a</p></li>` returns as the item `[ ] a`.
+- A list reads back as loose when one item holds two blocks that read apart only with a blank line between them, such as two paragraphs, two quotes, or a `<kbd>` around a paragraph. The words of its other items gain a `p`.
+- A line feed after a leading raw tag stays a line feed, and becomes a space in a cell and in a heading of level 3 to 6.
+
+The matrix `tests/fixtures/matrices/parity.md` states what each construct keeps in each direction, and in each place it can stand.
+
+```ts
+import {
+	htmlToMarkdown,
+	parseMarkdown,
+	renderMarkdown,
+	renderMarkdownHTML,
+} from '@orkestrel/markdown'
+import { parseDocument } from '@orkestrel/html'
+
+const page = '<details open><summary>Dock <kbd>4</kbd></summary><p>Weigh</p></details>'
+const source = renderMarkdown(htmlToMarkdown(parseDocument(page)))
+// '<details open>\n\n<summary>Dock <kbd>4</kbd></summary>\n\nWeigh\n\n</details>'
+renderMarkdownHTML(parseMarkdown(source)) === page // true
+```
+
 **What it loses, honestly.** The projection is lossy by construction, and these are the losses worth knowing before you rely on it:
 
 - **Comments and doctypes vanish.** Neither carries anything markdown can represent, so both project to nothing.
-- **Unknown wrappers unwrap.** An element with no markdown meaning contributes its children and disappears, so `<section><div>text</div><p>para</p></section>` keeps two blocks and loses two tags. Wrapper soup melts; content keeps its shape.
+- **Unknown wrappers unwrap.** An element with no markdown meaning that `HTML_CARRIED_NAMES` does not list contributes its children and disappears, so `<section><div>text</div><p>para</p></section>` keeps two blocks and loses two tags. Wrapper soup melts; content keeps its shape, and two block elements side by side stay two paragraphs.
 - **`UNSAFE_ELEMENTS` subtrees contribute nothing at all — text included.** A `<script>` body is not prose that lost its tag; it is content that never existed. Dropping the subtree whole is what stops it resurfacing.
-- **Block content in a table cell flattens.** Markdown has no way to put a paragraph inside a cell, so a cell's blocks become one text node of their words, joined and whitespace-collapsed: a `<td>` holding `<p>a</p><p>b</p>` becomes the cell `a b`.
-- **Presentation generally.** Attributes outside the small set the mapping reads (`href`, `src`, `alt`, `title`, `class` for a code language, `align` on a cell, `start` on an `ol`) have no markdown home and are not preserved.
+- **Block content in a table cell flattens.** Markdown has no way to put a paragraph inside a cell, so a cell's paragraphs become one line of their inline content, and any other block becomes a text node of its words: a `<td>` holding `<p>a</p><p>b</p>` becomes the cell `a b`.
+- **A table takes one shape.** A `caption` becomes a paragraph before the table, a spanned cell follows the grid rule, a row header is an ordinary cell, and a table without a head uses its first row. A table in the shape that `renderMarkdownHTML` writes keeps every row and column, blank ones too.
+- **Presentation generally.** Attributes outside the small set the mapping reads (`href`, `src`, `alt`, `title`, `class` for a code language, `data-meta`, `align` and `text-align` on a cell, `start` on an `ol`) have no markdown home and are not preserved. A raw tag keeps the attributes of `MARKDOWN_ATTRIBUTES`, and no `id`.
+- **Form state.** A checkbox is the one form control that survives.
 
 Depth is the one bound markdown does not set here; see the inherited cap in [Depth degrade semantics](#depth-degrade-semantics).
 
 ### Bringing your own element policy
 
-`projectHTMLNode` and `projectHTMLLeaf` are exported as handlers, not hidden inside `htmlToMarkdown`, precisely so that the element mapping is replaceable without forking the projection. The vocabulary a replacement needs is exported alongside them: `createProjection` builds one with the exclusivity invariant enforced, `mergeProjections` combines a node's children into it, `projectionToBlocks` and `projectionToInlines` read one back out, and `trimInlines` and `normalizeInlines` reduce an inline run to a shape markdown can actually write. So a caller with a house rule — an element markdown has no opinion about, a wrapper that belongs in a blockquote, a `<kbd>` that reads better as code — writes one handler, delegates everything else to the default, and folds with html's `foldNode` exactly as `htmlToMarkdown` does:
+`projectHTMLNode` and `projectHTMLLeaf` are exported as handlers, not hidden inside `htmlToMarkdown`, precisely so that the element mapping is replaceable without forking the projection. The vocabulary a replacement needs is exported alongside them: `createProjection` builds one with the exclusivity invariant enforced, `mergeProjections` combines a node's children into it, `projectionToBlocks` and `projectionToInlines` read one back out, and `trimInlines` and `normalizeInlines` reduce an inline run to a shape markdown can actually write. So a caller with a house rule — an element markdown has no opinion about, a wrapper that belongs in a blockquote, a `<kbd>` that reads better as code than as raw HTML — writes one handler, delegates everything else to the default, and folds with html's `foldNode` exactly as `htmlToMarkdown` does:
 
 The outbound counterpart is the stricter-policy recipe in [Sanitization policy](#sanitization-policy): the same composition seam placed where that direction's sanitize floor varies.
 
@@ -1180,7 +1292,7 @@ text.is(fixture) // true — guard / generator stay in lockstep
 - [`tests/src/core/parsers.test.ts`](../tests/src/core/parsers.test.ts) — `parseMarkdown` / `parseInline` / `parseBlocks`, incl. degrade semantics at `MAX_DEPTH`.
 - [`tests/src/core/validators.test.ts`](../tests/src/core/validators.test.ts) — structural predicates + per-node guards + the from-unknown AST guards (soundness on cyclic / untrusted input).
 - [`tests/src/core/helpers.test.ts`](../tests/src/core/helpers.test.ts) — the pure line/block/inline scanning leaves, including the `collectTable` / `collectList` construct scanners; `markdownToHTML` (the unsanitized projection) and `renderMarkdown` (canonical forms, the emphasis-parity corpus, the parse↔render round-trip); the projection leaves (`trimInlines` / `normalizeInlines` / `mergeProjections` / `projectionToBlocks` / `projectionToInlines` / `projectHTMLLeaf` / `projectHTMLNode`) and `htmlToMarkdown` end to end — element mapping, untrusted and cyclic input, the round-trip anchor law over the projection corpus, and the grand markdown → HTML → markdown trip; plus `walkMarkdownNodes` / `foldMarkdownTree` / `rewriteMarkdownDocument` / `flattenText`.
-- [`tests/src/core/compilers.test.ts`](../tests/src/core/compilers.test.ts) — `renderMarkdownHTML` as the composed pipeline: structure, escaping and sanitization, the `@orkestrel/html` URL floor, the `src` widening, composed elements, and the `MAX_DEPTH` degrade arms.
+- [`tests/src/core/compilers.test.ts`](../tests/src/core/compilers.test.ts) — `renderMarkdownHTML` as the composed pipeline: structure, escaping and sanitization, the `@orkestrel/html` URL floor, the `src` widening, raw HTML as elements and as text, the law of a trip over every pair of the parity fixtures, composed elements, and the `MAX_DEPTH` degrade arms.
 - [`tests/src/core/shapers.test.ts`](../tests/src/core/shapers.test.ts) — per-shape guard exactness, JSON Schema essentials, seeded generate round-trips, parse rebuilds, and bidirectional `Infer` ↔ interface type parity.
 - [`tests/src/core/factories.test.ts`](../tests/src/core/factories.test.ts) — `createMarkdown` + the compiled node contracts (`is` / `parse` / `schema` / `generate` round-trips).
 
@@ -1504,23 +1616,262 @@ matchesTaskItem({ element: 'entry', checked: false, children: [words] }) // true
 matchesTaskItem({ element: 'entry', checked: false, children: [] }) // false
 ```
 
-### `extractCheckedState`
-
-```ts
-const box: ElementNode = {
-	category: 'element',
-	name: 'input',
-	attributes: [{ name: 'type', value: 'checkbox' }],
-	children: [],
-}
-extractCheckedState({ category: 'element', name: 'li', attributes: [], children: [box] }) // false
-```
-
 ### `matchesMarkerEdge`
 
 ```ts
 matchesMarkerEdge({ element: 'strike', children: [{ element: 'code', value: 'a' }] }, false) // true
 matchesMarkerEdge({ element: 'strike', children: [{ element: 'text', value: 'a' }] }, false) // false
+```
+
+### `matchesRemovedTag`
+
+```ts
+matchesRemovedTag({ name: 'script', attributes: [], final: false, next: 8 }) // true
+matchesRemovedTag({ name: 'b', attributes: [], final: false, next: 3 }) // false
+```
+
+### `scanMarkup`
+
+```ts
+scanMarkup('a<!-- b -->&amp;c') // ['a', '&c']
+scanMarkup('<b title="a') // undefined
+```
+
+### `locateImpliedCloses`
+
+```ts
+locateImpliedCloses(
+	'li',
+	new Map([
+		['ul', [0]],
+		['li', [1]],
+	]),
+) // [[1, undefined]]
+locateImpliedCloses(
+	'li',
+	new Map([
+		['li', [0]],
+		['ul', [1]],
+	]),
+) // [[0, 1]]
+```
+
+### `locateBrowserCloses`
+
+```ts
+locateBrowserCloses('h2', new Map([['h1', [0]]])) // [0]
+locateBrowserCloses(
+	'rt',
+	new Map([
+		['ruby', [0]],
+		['p', [1]],
+	]),
+) // [1]
+```
+
+### `collectMarkup`
+
+```ts
+const nodes: readonly InlineNode[] = [
+	{ element: 'tag', value: '<kbd>' },
+	{ element: 'text', value: 'a' },
+	{ element: 'tag', value: '</kbd>' },
+	{ element: 'tag', value: '</p>' },
+]
+const [pieces, levels] = collectMarkup(nodes)
+pieces.keys().toArray() // [0, 2]
+levels // [0, 1, 1, 0]
+```
+
+### `projectMarkdownChildren`
+
+```ts
+const nodes: readonly InlineNode[] = [
+	{ element: 'tag', value: '<kbd>' },
+	{ element: 'text', value: 'a' },
+	{ element: 'tag', value: '</kbd>' },
+]
+projectMarkdownChildren(nodes, [undefined, { category: 'text', value: 'a' }, undefined])
+// [{ category: 'element', name: 'kbd', attributes: [], children: [{ category: 'text', value: 'a' }] }]
+```
+
+### `collapseSpaceWithinLines`
+
+```ts
+collapseSpaceWithinLines('a \n\t b  c\u00a0') // 'a\nb c\u00a0'
+```
+
+### `joinInlineLines`
+
+```ts
+joinInlineLines([{ element: 'text', value: 'a\nb' }, { element: 'break' }])
+// [{ element: 'text', value: 'a b' }, { element: 'tag', value: '<br>' }]
+```
+
+### `normalizeBlockInlines`
+
+```ts
+normalizeBlockInlines(
+	[{ element: 'tag', value: '<br>' }, { element: 'break' }, { element: 'text', value: 'a ' }],
+	true,
+)
+// [{ element: 'tag', value: '<br>' }, { element: 'tag', value: '<br>' }, { element: 'text', value: 'a' }]
+```
+
+### `restoreLeadingBreak`
+
+```ts
+restoreLeadingBreak([
+	{ element: 'tag', value: '<kbd>' },
+	{ element: 'tag', value: '<br>' },
+])
+// [{ element: 'tag', value: '<kbd>' }, { element: 'break' }]
+```
+
+### `mergeCodeAndStrike`
+
+```ts
+mergeCodeAndStrike([
+	{ element: 'code', value: 'a' },
+	{ element: 'code', value: 'b' },
+])
+// [{ element: 'code', value: 'ab' }]
+```
+
+### `mergeVoidTagBlocks`
+
+```ts
+mergeVoidTagBlocks([
+	{ element: 'html', value: '<br>' },
+	{ element: 'html', value: '<br>' },
+]).length // 1
+```
+
+### `inlinesToBlock`
+
+```ts
+inlinesToBlock([{ element: 'text', value: ' a ' }])
+// { element: 'paragraph', children: [{ element: 'text', value: 'a' }] }
+inlinesToBlock([{ element: 'tag', value: '<br>' }]) // { element: 'html', value: '<br>' }
+```
+
+### `flattenVisibleText`
+
+```ts
+flattenVisibleText({ element: 'html', value: '<dt>Berth <b>4</b></dt>' }) // 'Berth 4'
+```
+
+### `renderTightHTML`
+
+```ts
+const words: ParagraphNode = { element: 'paragraph', children: [{ element: 'text', value: 'a' }] }
+renderTightHTML([words]) // 'a'
+renderTightHTML([{ element: 'html', value: '<dd>' }, words, { element: 'html', value: '</dd>' }])
+// '<dd><p>a</p></dd>'
+```
+
+### `tightenItems`
+
+```ts
+const words: ParagraphNode = { element: 'paragraph', children: [{ element: 'text', value: 'a' }] }
+const terms: readonly BlockNode[] = [
+	{ element: 'html', value: '<dl>' },
+	{ element: 'html', value: '<dt>b</dt>' },
+	{ element: 'html', value: '</dl>' },
+]
+tightenItems([{ element: 'entry', children: [words, ...terms] }])
+// [{ element: 'entry', children: [words, { element: 'html', value: '<dl><dt>b</dt></dl>' }] }]
+```
+
+### `projectHTMLElement`
+
+```ts
+projectHTMLElement({ category: 'element', name: 'hr', attributes: [], children: [] }, []).blocks
+// [{ element: 'rule' }]
+```
+
+### `collectTableSlots`
+
+```ts
+const [row] = listElements(parseDocument('<tr><td></td></tr>'))
+const cell: MarkdownCell = { align: undefined, inlines: [{ element: 'text', value: 'a' }] }
+row === undefined ? [] : collectTableSlots(row, [createProjection({ cells: [cell] })])
+// [[row.children[0], cell]]
+```
+
+### `renderStartTag`
+
+```ts
+renderStartTag({
+	category: 'element',
+	name: 'abbr',
+	attributes: [
+		{ name: 'title', value: 'Berth' },
+		{ name: 'onclick', value: 'x()' },
+	],
+	children: [],
+}) // '<abbr title="Berth">'
+```
+
+### `projectHTMLBlock`
+
+```ts
+const element: ElementNode = { category: 'element', name: 'dt', attributes: [], children: [] }
+const words: ParagraphNode = { element: 'paragraph', children: [{ element: 'text', value: 'a' }] }
+projectHTMLBlock(element, [words], true) // [{ element: 'html', value: '<dt>a</dt>' }]
+```
+
+### `extractCheckbox`
+
+`extractCheckbox` replaces `extractCheckedState`: read the state from the first member of its result, and the content from the second.
+
+```ts
+extractCheckbox([{ element: 'html', value: '<input type="checkbox" checked disabled>' }]) // [true, []]
+extractCheckbox([{ element: 'rule' }]) // undefined
+```
+
+### `matchesPlainTable`
+
+```ts
+const page = parseDocument('<table><tr><td>a</td></tr></table>').children[0]
+page?.category === 'element' ? matchesPlainTable(page) : false // false
+```
+
+### `listElements`
+
+```ts
+listElements(parseDocument('a<b>c</b>')).map(({ name }) => name) // ['b']
+```
+
+### `separateBlocks`
+
+```ts
+const page = parseDocument('<div>a</div><div>b</div>')
+const words = createProjection({ inlines: [{ element: 'text', value: 'a' }], text: 'a' })
+separateBlocks(page, [words, words]).map(({ blocks }) => blocks.length) // [1, 1]
+```
+
+### `matchesBlockGap`
+
+```ts
+const words: ParagraphNode = { element: 'paragraph', children: [{ element: 'text', value: 'a' }] }
+matchesBlockGap(words, words) // true
+matchesBlockGap(words, { element: 'rule' }) // false
+```
+
+### `matchesLooseItem`
+
+```ts
+const words: ParagraphNode = { element: 'paragraph', children: [{ element: 'text', value: 'a' }] }
+matchesLooseItem({ element: 'entry', children: [words, words] }) // true
+matchesLooseItem({ element: 'entry', children: [words] }) // false
+```
+
+### `matchesLooseList`
+
+```ts
+matchesLooseList({ element: 'list', ordered: false, start: 1, loose: true, items: [] }) // true
+matchesLooseList({ element: 'list', ordered: false, start: 1, items: [] }) // false
 ```
 
 ### `renderLinkResource`
