@@ -619,7 +619,7 @@ export const STORAGE_OPERATIONS = Object.freeze([
 ] as const)
 
 /** Names one operation on a Web Storage projection. */
-export type StorageOperation = (typeof STORAGE_OPERATIONS)[number]
+export type WebStorageOperation = (typeof STORAGE_OPERATIONS)[number]
 
 /** Lists every quota state a Web Storage projection can occupy. */
 export const STORAGE_QUOTAS = Object.freeze(['unbounded', 'available', 'exhausted'] as const)

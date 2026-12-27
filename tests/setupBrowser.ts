@@ -5,7 +5,7 @@ import type {
 	JournalPhase,
 	PortfolioDoor,
 	PortfolioSlot,
-	StorageOperation,
+	WebStorageOperation,
 } from './setup.js'
 import {
 	buildMatrixSubjects,
@@ -1378,7 +1378,7 @@ export function collectJournalMatrixCases(): readonly MatrixCase[] {
 /** Executes one storage operation against a live `WebStorage` instance and classifies outcome. */
 function runStorageOperation(
 	store: ReturnType<typeof createStorage>,
-	operation: StorageOperation,
+	operation: WebStorageOperation,
 ): 'allowed' | 'denied' | 'overflow' {
 	const error = captureError(() => {
 		if (operation === 'length') void store.length
