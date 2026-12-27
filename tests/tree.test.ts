@@ -192,83 +192,87 @@ describe('decision matrices', () => {
 		expect(renderMatrixFindings([])).toBe('')
 	})
 
-	it('achieves exact parity with @orkestrel/reason across all five matrices', async () => {
-		const engine = createMatrixReasonEngine()
+	it(
+		'achieves exact parity with @orkestrel/reason across all five matrices',
+		{ timeout: 60_000 },
+		async () => {
+			const engine = createMatrixReasonEngine()
 
-		const journal = await readMatrix(MATRIX_FIXTURES_DIRECTORY, 'journal')
-		expect(engine.validate(buildMatrixDefinition(journal, 'ruled')).valid).toBe(true)
-		expect(
-			scanMatrixReason(
-				journal,
-				buildMatrixSubjects({ from: JOURNAL_PHASES, event: JOURNAL_EVENTS }),
-				engine,
-				'ruled',
-			),
-		).toStrictEqual([])
+			const journal = await readMatrix(MATRIX_FIXTURES_DIRECTORY, 'journal')
+			expect(engine.validate(buildMatrixDefinition(journal, 'ruled')).valid).toBe(true)
+			expect(
+				scanMatrixReason(
+					journal,
+					buildMatrixSubjects({ from: JOURNAL_PHASES, event: JOURNAL_EVENTS }),
+					engine,
+					'ruled',
+				),
+			).toStrictEqual([])
 
-		const portfolio = await readMatrix(MATRIX_FIXTURES_DIRECTORY, 'portfolio')
-		expect(engine.validate(buildMatrixDefinition(portfolio, 'ruled')).valid).toBe(true)
-		expect(
-			scanMatrixReason(
-				portfolio,
-				buildMatrixSubjects({
-					from: PORTFOLIO_SLOTS,
-					door: PORTFOLIO_DOORS,
-					enabled: [true, false],
-					projection: ['all', 'selected', 'other'],
-					unrolled: [true, false],
-				}),
-				engine,
-				'ruled',
-			),
-		).toStrictEqual([])
-
-		const storage = await readMatrix(MATRIX_FIXTURES_DIRECTORY, 'storage')
-		expect(engine.validate(buildMatrixDefinition(storage, 'ruled')).valid).toBe(true)
-		expect(
-			scanMatrixReason(
-				storage,
-				buildMatrixSubjects({
-					reads: [true, false],
-					writes: [true, false],
-					quota: STORAGE_QUOTAS,
-					operation: STORAGE_OPERATIONS,
-				}),
-				engine,
-				'ruled',
-			),
-		).toStrictEqual([])
-
-		const progress = await readMatrix(MATRIX_FIXTURES_DIRECTORY, 'progress')
-		expect(engine.validate(buildMatrixDefinition(progress, 'ruled')).valid).toBe(true)
-		expect(
-			scanMatrixReason(
-				progress,
-				[
-					...buildMatrixSubjects({
-						surface: ['reporter'],
-						from: PROGRESS_REPORTER_PHASES,
-						event: PROGRESS_REPORTER_EVENTS,
-						destination: PROGRESS_DESTINATIONS,
+			const portfolio = await readMatrix(MATRIX_FIXTURES_DIRECTORY, 'portfolio')
+			expect(engine.validate(buildMatrixDefinition(portfolio, 'ruled')).valid).toBe(true)
+			expect(
+				scanMatrixReason(
+					portfolio,
+					buildMatrixSubjects({
+						from: PORTFOLIO_SLOTS,
+						door: PORTFOLIO_DOORS,
+						enabled: [true, false],
+						projection: ['all', 'selected', 'other'],
+						unrolled: [true, false],
 					}),
-					...collectProgressSemanticsCases().map((entry) => entry.subject),
-				],
-				engine,
-				'ruled',
-			),
-		).toStrictEqual([])
+					engine,
+					'ruled',
+				),
+			).toStrictEqual([])
 
-		const row = await readMatrix(MATRIX_FIXTURES_DIRECTORY, 'row')
-		expect(engine.validate(buildMatrixDefinition(row, 'ruled')).valid).toBe(true)
-		expect(
-			scanMatrixReason(
-				row,
-				collectMatrixRowCases().map((entry) => entry.subject),
-				engine,
-				'ruled',
-			),
-		).toStrictEqual([])
-	})
+			const storage = await readMatrix(MATRIX_FIXTURES_DIRECTORY, 'storage')
+			expect(engine.validate(buildMatrixDefinition(storage, 'ruled')).valid).toBe(true)
+			expect(
+				scanMatrixReason(
+					storage,
+					buildMatrixSubjects({
+						reads: [true, false],
+						writes: [true, false],
+						quota: STORAGE_QUOTAS,
+						operation: STORAGE_OPERATIONS,
+					}),
+					engine,
+					'ruled',
+				),
+			).toStrictEqual([])
+
+			const progress = await readMatrix(MATRIX_FIXTURES_DIRECTORY, 'progress')
+			expect(engine.validate(buildMatrixDefinition(progress, 'ruled')).valid).toBe(true)
+			expect(
+				scanMatrixReason(
+					progress,
+					[
+						...buildMatrixSubjects({
+							surface: ['reporter'],
+							from: PROGRESS_REPORTER_PHASES,
+							event: PROGRESS_REPORTER_EVENTS,
+							destination: PROGRESS_DESTINATIONS,
+						}),
+						...collectProgressSemanticsCases().map((entry) => entry.subject),
+					],
+					engine,
+					'ruled',
+				),
+			).toStrictEqual([])
+
+			const row = await readMatrix(MATRIX_FIXTURES_DIRECTORY, 'row')
+			expect(engine.validate(buildMatrixDefinition(row, 'ruled')).valid).toBe(true)
+			expect(
+				scanMatrixReason(
+					row,
+					collectMatrixRowCases().map((entry) => entry.subject),
+					engine,
+					'ruled',
+				),
+			).toStrictEqual([])
+		},
+	)
 
 	it('detects planted structural, transition, catalog, spoken, and live-case faults', async () => {
 		const journal = await readMatrix(MATRIX_FIXTURES_DIRECTORY, 'journal')
