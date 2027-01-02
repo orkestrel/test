@@ -610,11 +610,11 @@ export function declaresCommonJS(entry: unknown, installed: string): boolean {
 
 // Every target an entry names under any condition. A fallback list omits members
 // Node rejects during package-target validation, because no reader can take them.
-export function collectTargets(entry: unknown): readonly string[] {
+export function collectExportTargets(entry: unknown): readonly string[] {
 	if (typeof entry === 'string') return [entry]
-	if (isArray(entry)) return entry.flatMap(collectTargets).filter(isPackageTarget)
+	if (isArray(entry)) return entry.flatMap(collectExportTargets).filter(isPackageTarget)
 	if (!isNonArrayObject(entry)) return []
-	return Object.values(entry).flatMap((nested) => collectTargets(nested))
+	return Object.values(entry).flatMap((nested) => collectExportTargets(nested))
 }
 
 // Whether a target is a file a runtime loads for its names, which is what a
@@ -981,7 +981,7 @@ export function buildStage(scratch: string): InstalledConsumerFixture {
 	const undeclared: string[] = []
 	const excluded: string[] = []
 	for (const [subpath, entry] of Object.entries(manifest.exports)) {
-		const files = collectTargets(entry)
+		const files = collectExportTargets(entry)
 		targets.push(...files)
 		subpaths.push(subpath)
 		const declaration = readDeclaration(entry, installed)

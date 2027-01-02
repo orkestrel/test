@@ -38,7 +38,7 @@ import {
 	checkSurface,
 	cleanupHeldProcess,
 	closeListeningServer,
-	collectTargets,
+	collectExportTargets,
 	countSocketHandles,
 	createChooserFixture,
 	createServerFixture,
@@ -391,7 +391,7 @@ describe('distribution classifiers and file helpers', () => {
 			expect(resolvesBrowser(rootEntry)).toBe(false)
 			expect(resolvesCommonJS(rootEntry, installed)).toBe(true)
 			expect(declaresCommonJS(rootEntry, installed)).toBe(true)
-			expect(collectTargets(rootEntry)).toStrictEqual([
+			expect(collectExportTargets(rootEntry)).toStrictEqual([
 				'./dist/esm/index.d.mts',
 				'./dist/esm/index.mjs',
 				'./dist/cjs/index.d.cts',
